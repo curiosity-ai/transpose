@@ -587,7 +587,7 @@
                                 inSchema = result.value;
 
                                 if (inSchema !== undefined) {
-                                    var needSet = value === null || value === false || value === true || typeof value === "number" || typeof value === "string";
+                                    var needSet = value === null || value === false || value === true || typeof value === "number" || typeof value === "string" || Transpose.isArray(null, f.rt); // an array is replaced, never filled in place
                                     var targetValue = Transpose.unbox(Transpose.Reflection.fieldAccess(f, target));
                                     var instance = Newtonsoft.Json.JsonConvert.DeserializeObject(value, f.rt, settings, true);
 
@@ -626,7 +626,7 @@
                                 inSchema = result.value;
 
                                 if (inSchema !== undefined) {
-                                    var needSet = value === null || value === false || value === true || typeof value === "number" || typeof value === "string";
+                                    var needSet = value === null || value === false || value === true || typeof value === "number" || typeof value === "string" || Transpose.isArray(null, p.rt); // an array is replaced, never filled in place
                                     var targetValue = Transpose.unbox(Transpose.Reflection.midel(p.g, target)());
                                     instance = Newtonsoft.Json.JsonConvert.DeserializeObject(value, p.rt, settings, true);
 
@@ -1354,6 +1354,12 @@
                 },
 
                 needReuse: function (objectCreationHandling, value, type, isDefCtor) {
+                    // An array cannot grow, so Json.NET never fills the one a member already holds (an initializer,
+                    // or one the constructor set): it builds a new one and assigns it, whatever the handling.
+                    if (Transpose.isArray(null, type)) {
+                        return false;
+                    }
+
                     if (objectCreationHandling === Newtonsoft.Json.ObjectCreationHandling.Reuse || (objectCreationHandling === Newtonsoft.Json.ObjectCreationHandling.Auto && value != null)) {
                         if (isDefCtor && 
                             type.$kind !== "struct" &&
