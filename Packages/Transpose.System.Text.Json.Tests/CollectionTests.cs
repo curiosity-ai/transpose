@@ -22,6 +22,36 @@ public sealed class CollectionTests : JsonTestBase
         }
         """);
 
+    /// <summary>
+    /// A member that already holds a collection (an initializer, or one the constructor set): the default
+    /// JsonObjectCreationHandling.Replace assigns what was read, for an array and for a list alike.
+    /// </summary>
+    [TestMethod]
+    public async Task ExistingCollectionMembersAreReplaced() => await RunAndCompare("""
+        using System;
+        using System.Collections.Generic;
+        using System.Text.Json;
+
+        public class Holder
+        {
+            public string[]     Empty  { get; set; } = new string[0];
+            public string[]     Seeded { get; set; } = new[] { "seed" };
+            public List<string> Items  { get; set; } = new List<string> { "seed" };
+        }
+
+        public static class Program
+        {
+            public static void Main()
+            {
+                var back = JsonSerializer.Deserialize<Holder>("{\"Empty\":[\"a\",\"b\"],\"Seeded\":[\"c\"],\"Items\":[\"d\"]}");
+                Console.WriteLine(string.Join(",", back.Empty) + "|" + string.Join(",", back.Seeded) + "|" + string.Join(",", back.Items));
+
+                var views = JsonSerializer.Deserialize<Dictionary<string, Holder>>("{\"x\":{\"Empty\":[\"k\"]}}");
+                Console.WriteLine(string.Join(",", views["x"].Empty) + "|" + string.Join(",", views["x"].Seeded));
+            }
+        }
+        """);
+
     [TestMethod]
     public async Task ArraysRoundTrip() => await RunAndCompare("""
         using System;
