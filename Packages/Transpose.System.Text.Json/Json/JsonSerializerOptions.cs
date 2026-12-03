@@ -41,6 +41,8 @@ namespace System.Text.Json
             ReadCommentHandling         = options.ReadCommentHandling;
             IncludeFields               = options.IncludeFields;
             MaxDepth                    = options.MaxDepth;
+
+            PreferredObjectCreationHandling = options.PreferredObjectCreationHandling;
         }
 
         /// <summary>Whether the written JSON is pretty-printed. Defaults to <c>false</c>.</summary>
@@ -81,5 +83,11 @@ namespace System.Text.Json
 
         /// <summary>The maximum nesting depth. <c>0</c> (the default) means 64.</summary>
         public int MaxDepth { get; set; }
+
+        /// <summary>
+        /// How a member that already holds a value is deserialized, where neither the member nor its type says.
+        /// A member whose type cannot be populated is replaced. Defaults to <see cref="JsonObjectCreationHandling.Replace"/>.
+        /// </summary>
+        public JsonObjectCreationHandling PreferredObjectCreationHandling { get; set; } = JsonObjectCreationHandling.Replace;
     }
 }

@@ -27,7 +27,8 @@
                         commas:    !!o.AllowTrailingCommas,
                         comments:  o.ReadCommentHandling || 0,
                         fields:    !!o.IncludeFields,
-                        maxDepth:  o.MaxDepth > 0 ? o.MaxDepth : 64
+                        maxDepth:  o.MaxDepth > 0 ? o.MaxDepth : 64,
+                        creation:  o.PreferredObjectCreationHandling || 0
                     };
                 },
 
@@ -558,7 +559,8 @@
 
                         var nameAttr  = System.Text.Json.JsonSerializer.attr(m, System.Text.Json.Serialization.JsonPropertyNameAttribute),
                             orderAttr = System.Text.Json.JsonSerializer.attr(m, System.Text.Json.Serialization.JsonPropertyOrderAttribute),
-                            numAttr   = System.Text.Json.JsonSerializer.attr(m, System.Text.Json.Serialization.JsonNumberHandlingAttribute);
+                            numAttr   = System.Text.Json.JsonSerializer.attr(m, System.Text.Json.Serialization.JsonNumberHandlingAttribute),
+                            fillAttr  = System.Text.Json.JsonSerializer.attr(m, System.Text.Json.Serialization.JsonObjectCreationHandlingAttribute);
 
                         result.push({
                             member:   m,
@@ -566,6 +568,7 @@
                             order:    orderAttr ? orderAttr.Order : 0,
                             ignore:   ignore ? ignore.Condition : null,
                             numbers:  numAttr ? numAttr.Handling : null,
+                            creation: fillAttr ? fillAttr.Handling : null,
                             canRead:  canRead,
                             canWrite: canWrite,
                             isField:  isField
@@ -586,6 +589,102 @@
 
                     cache[key] = result;
                     return result;
+                },
+
+                // JsonObjectCreationHandling: whether a member that already holds an instance is filled
+                // in (1, Populate) or assigned a new one (0, Replace). The member's own attribute wins and
+                // fails on a member that cannot be populated; the type's attribute and the options'
+                // preference apply only to the members that can be, and leave the rest on Replace.
+                // Cached on the member config per preference, since the config is shared between options.
+                creationHandling: function (type, cfg, o) {
+                    var cache = cfg.$creation || (cfg.$creation = {});
+
+                    if (cache[o.creation] !== undefined) {
+                        return cache[o.creation];
+                    }
+
+                    var handling;
+
+                    if (cfg.creation != null) {
+                        handling = cfg.creation;
+
+                        if (handling === 1) {
+                            var reason = System.Text.Json.JsonSerializer.whyNotPopulatable(cfg);
+
+                            if (reason != null) {
+                                throw new System.InvalidOperationException.$ctor1("Property '" + cfg.member.n + "' on type '" + Transpose.getTypeName(type) + "' is marked with JsonObjectCreationHandling.Populate but " + reason);
+                            }
+                        }
+                    } else {
+                        // The options' preference passes over a type read through a parameterized
+                        // constructor; the type's own attribute does not, and fails below.
+                        var onType = System.Text.Json.JsonSerializer.typeAttributes(type, System.Text.Json.Serialization.JsonObjectCreationHandlingAttribute),
+                            wanted = onType.length > 0 ? onType[0].Handling
+                                   : System.Text.Json.JsonSerializer.hasParameterizedConstructor(type) ? 0 : o.creation;
+
+                        handling = wanted === 1 && System.Text.Json.JsonSerializer.whyNotPopulatable(cfg) == null ? 1 : 0;
+                    }
+
+                    cache[o.creation] = handling;
+                    return handling;
+                },
+
+                whyNotPopulatable: function (cfg) {
+                    var type      = cfg.member.rt,
+                        immutable = "it doesn't support populating. This can be either because the property type is immutable or it could use a custom converter.";
+
+                    if (!System.Text.Json.JsonSerializer.isPopulatableType(type)) {
+                        return immutable;
+                    }
+
+                    if (System.Text.Json.JsonSerializer.polymorphism(type)) {
+                        return "its type allows polymorphic deserialization.";
+                    }
+
+                    if (type.$kind === "struct" && !cfg.canWrite) {
+                        return "is a value type that doesn't have a setter.";
+                    }
+
+                    if (!cfg.canRead) {
+                        return "it doesn't have a getter.";
+                    }
+
+                    return null;
+                },
+
+                // A type an existing instance can be filled in: a collection with an Add (a list, a set,
+                // a dictionary, or the mutable interfaces over them), or an object read member by member.
+                // Arrays, the read-only and IEnumerable-only interfaces, scalars and `object` are not.
+                isPopulatableType: function (type) {
+                    if (type.$nullable || type.$literal || type === Object || type === System.Object ||
+                        Transpose.isArray(null, type) || System.Text.Json.JsonSerializer.isScalarType(type)) {
+                        return false;
+                    }
+
+                    if (type === System.Collections.IList || type === System.Collections.IDictionary ||
+                        Transpose.Reflection.isAssignableFrom(System.Collections.IList, type) ||
+                        Transpose.Reflection.isAssignableFrom(System.Collections.IDictionary, type)) {
+                        return true;
+                    }
+
+                    if (Transpose.Reflection.isGenericType(type)) {
+                        var definition = Transpose.Reflection.getGenericTypeDefinition(type);
+
+                        if (definition === System.Collections.Generic.ICollection$1 ||
+                            definition === System.Collections.Generic.IList$1 ||
+                            definition === System.Collections.Generic.ISet$1 ||
+                            definition === System.Collections.Generic.IDictionary$2 ||
+                            definition === System.Collections.Generic.HashSet$1) {
+                            return true;
+                        }
+                    }
+
+                    return type.$kind !== "interface" && !Transpose.Reflection.isAssignableFrom(System.Collections.IEnumerable, type);
+                },
+
+                hasParameterizedConstructor: function (type) {
+                    var ctor = System.Text.Json.JsonSerializer.deserializationConstructor(type).ctor;
+                    return ctor != null && (ctor.pi || []).length > 0;
                 },
 
                 // Whether a member is skipped on write. A [JsonIgnore(Condition = ...)] on the member
@@ -1366,8 +1465,8 @@
                             keys      = Object.keys(raw);
 
                         for (var d = 0; d < keys.length; d++) {
-                            dict.add(System.Text.Json.JsonSerializer.readDictionaryKey(keys[d], keyType, o),
-                                     System.Text.Json.JsonSerializer.read(raw[keys[d]], valueType, o, null, depth + 1));
+                            dict.setItem(System.Text.Json.JsonSerializer.readDictionaryKey(keys[d], keyType, o),
+                                         System.Text.Json.JsonSerializer.read(raw[keys[d]], valueType, o, null, depth + 1));
                         }
 
                         return dict;
@@ -1384,6 +1483,22 @@
 
                     System.Text.Json.JsonSerializer.validateReflectable(type);
 
+                    var members  = System.Text.Json.JsonSerializer.getMembers(type, 16, o).concat(System.Text.Json.JsonSerializer.getMembers(type, 4, o)),
+                        handling = [],
+                        populates = false,
+                        i;
+
+                    // Resolved for every member up front, as System.Text.Json does when it builds the
+                    // contract: a member that cannot be populated fails whether or not the JSON names it.
+                    for (i = 0; i < members.length; i++) {
+                        handling[i] = System.Text.Json.JsonSerializer.creationHandling(type, members[i], o);
+                        populates   = populates || handling[i] === 1;
+                    }
+
+                    if (populates && System.Text.Json.JsonSerializer.hasParameterizedConstructor(type)) {
+                        throw new System.NotSupportedException.$ctor1("JsonObjectCreationHandling.Populate is currently not supported in types with parameterized constructors.");
+                    }
+
                     var built  = instance ? { value: instance, consumed: [] } : System.Text.Json.JsonSerializer.construct(type, raw, o, depth),
                         target = built.value;
 
@@ -1391,35 +1506,57 @@
                         return target;
                     }
 
-                    var properties = System.Text.Json.JsonSerializer.getMembers(type, 16, o),
-                        fields     = System.Text.Json.JsonSerializer.getMembers(type, 4, o),
-                        i, cfg;
+                    for (i = 0; i < members.length; i++) {
+                        var cfg = members[i];
 
-                    for (i = 0; i < properties.length; i++) {
-                        cfg = properties[i];
+                        if ((!cfg.canWrite && handling[i] !== 1) || built.consumed.indexOf(cfg.name) >= 0) continue;
 
-                        if (!cfg.canWrite || built.consumed.indexOf(cfg.name) >= 0) continue;
+                        var hit = System.Text.Json.JsonSerializer.lookup(raw, cfg.name, o);
 
-                        var pv = System.Text.Json.JsonSerializer.lookup(raw, cfg.name, o);
+                        if (!hit.found) continue;
 
-                        if (pv.found) {
-                            Transpose.Reflection.midel(cfg.member.s, target)(System.Text.Json.JsonSerializer.read(pv.value, cfg.member.rt, System.Text.Json.JsonSerializer.forMember(o, cfg), null, depth + 1));
+                        var memberOptions = System.Text.Json.JsonSerializer.forMember(o, cfg);
+
+                        if (handling[i] === 1) {
+                            if (hit.value === null && !cfg.canWrite) {
+                                throw new System.InvalidOperationException.$ctor1("Unable to assign 'null' to the property or field of type '" + Transpose.getTypeName(cfg.member.rt) + "'.");
+                            }
+
+                            var current = hit.value === null ? null : System.Text.Json.JsonSerializer.getMemberValue(cfg, target);
+
+                            if (current != null) {
+                                var filled = System.Text.Json.JsonSerializer.read(hit.value, cfg.member.rt, memberOptions, current, depth + 1);
+
+                                // A struct is filled on a copy, so it goes back through the setter.
+                                if (cfg.member.rt.$kind === "struct") {
+                                    System.Text.Json.JsonSerializer.setMemberValue(cfg, target, filled);
+                                }
+
+                                continue;
+                            }
+
+                            // Nothing to fill: a member with a setter gets a new instance, one without keeps its null.
+                            if (!cfg.canWrite) continue;
                         }
-                    }
 
-                    for (i = 0; i < fields.length; i++) {
-                        cfg = fields[i];
-
-                        if (!cfg.canWrite || built.consumed.indexOf(cfg.name) >= 0) continue;
-
-                        var fv = System.Text.Json.JsonSerializer.lookup(raw, cfg.name, o);
-
-                        if (fv.found) {
-                            Transpose.Reflection.fieldAccess(cfg.member, target, System.Text.Json.JsonSerializer.read(fv.value, cfg.member.rt, System.Text.Json.JsonSerializer.forMember(o, cfg), null, depth + 1));
-                        }
+                        System.Text.Json.JsonSerializer.setMemberValue(cfg, target, System.Text.Json.JsonSerializer.read(hit.value, cfg.member.rt, memberOptions, null, depth + 1));
                     }
 
                     return target;
+                },
+
+                getMemberValue: function (cfg, target) {
+                    return cfg.isField
+                        ? Transpose.Reflection.fieldAccess(cfg.member, target)
+                        : Transpose.Reflection.midel(cfg.member.g, target)();
+                },
+
+                setMemberValue: function (cfg, target, value) {
+                    if (cfg.isField) {
+                        Transpose.Reflection.fieldAccess(cfg.member, target, value);
+                    } else {
+                        Transpose.Reflection.midel(cfg.member.s, target)(value);
+                    }
                 },
 
                 // A JSON member name is always a string, so a non-string key type is parsed from it
@@ -1481,7 +1618,19 @@
                 // single public constructor, binding each parameter to the JSON member of the same
                 // name. [JsonConstructor] overrides both. A member bound through a parameter is not
                 // written again afterwards, which is what `consumed` records.
-                construct: function (type, raw, o, depth) {
+                // The constructor to deserialize through (`ctor`, null for the parameterless one
+                // createInstance calls), or `unusable` when there is none to choose. Cached per type.
+                deserializationConstructor: function (type) {
+                    var cache = System.Text.Json.JsonSerializer.getCacheByType(type);
+
+                    if (cache.$ctor === undefined) {
+                        cache.$ctor = System.Text.Json.JsonSerializer.chooseConstructor(type);
+                    }
+
+                    return cache.$ctor;
+                },
+
+                chooseConstructor: function (type) {
                     var ctors     = Transpose.Reflection.getMembers(type, 1, 54) || [],
                         chosen    = null,
                         publics   = [],
@@ -1511,19 +1660,26 @@
                     }
 
                     if (chosen == null && (hasEmpty || declared === 0)) {
-                        return { value: Transpose.createInstance(type), consumed: [] };
+                        return { ctor: null, unusable: false };
                     }
 
                     if (chosen == null && publics.length === 1 && (publics[0].pi || []).length > 0) {
                         chosen = publics[0];
                     }
 
-                    if (chosen == null) {
-                        if (type.$kind === "struct") {
-                            return { value: Transpose.createInstance(type), consumed: [] };
-                        }
+                    return { ctor: chosen, unusable: chosen == null && type.$kind !== "struct" };
+                },
 
+                construct: function (type, raw, o, depth) {
+                    var choice = System.Text.Json.JsonSerializer.deserializationConstructor(type),
+                        chosen = choice.ctor;
+
+                    if (choice.unusable) {
                         System.Text.Json.JsonSerializer.fail("Each parameter in the deserialization constructor on type '" + Transpose.getTypeName(type) + "' must bind to an object property or field on deserialization.");
+                    }
+
+                    if (chosen == null) {
+                        return { value: Transpose.createInstance(type), consumed: [] };
                     }
 
                     var params   = chosen.pi || [],
