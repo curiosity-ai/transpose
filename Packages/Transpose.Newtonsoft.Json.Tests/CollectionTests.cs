@@ -306,6 +306,36 @@ public class App
         await RunAndCompare(code);
     }
 
+    /// <summary>
+    /// An array member that already holds a value (an initializer, or one the constructor set): an array
+    /// cannot grow, so Json.NET never reuses it, whatever the ObjectCreationHandling, and assigns a new one.
+    /// </summary>
+    [TestMethod]
+    public async Task ExistingArrayMemberIsReplaced()
+    {
+        var code = Header + @"
+public class Holder
+{
+    public string[] Empty  { get; set; } = new string[0];
+    public string[] Seeded { get; set; } = new[] { ""seed"" };
+    public int[]    Field                = new int[0];
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Reuse)]
+    public string[] Reused { get; set; } = new[] { ""seed"" };
+}
+public class App
+{
+    public static void Main()
+    {
+        var back = JsonConvert.DeserializeObject<Holder>(""{\""Empty\"":[\""a\"",\""b\""],\""Seeded\"":[\""c\""],\""Field\"":[1,2,3],\""Reused\"":[\""d\"",\""e\""]}"");
+        Console.WriteLine(string.Join("","", back.Empty) + ""|"" + string.Join("","", back.Seeded) + ""|"" + string.Join("","", back.Field) + ""|"" + string.Join("","", back.Reused));
+
+        var views = JsonConvert.DeserializeObject<Dictionary<string, Holder>>(""{\""x\"":{\""Empty\"":[\""k\""]}}"");
+        Console.WriteLine(string.Join("","", views[""x""].Empty));
+    }
+}";
+        await RunAndCompare(code);
+    }
+
     [TestMethod]
     public async Task ArrayOfEnumsAndNullablesRoundTrip()
     {

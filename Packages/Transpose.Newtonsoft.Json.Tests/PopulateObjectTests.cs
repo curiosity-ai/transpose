@@ -12,6 +12,28 @@ using System.Collections.Generic;
 using Newtonsoft.Json;
 ";
 
+    /// <summary>An array member the target already holds is replaced, as DeserializeObject replaces it.</summary>
+    [TestMethod]
+    public async Task ExistingArrayMemberIsReplaced()
+    {
+        var code = Header + @"
+public class Holder
+{
+    public string[] Empty  { get; set; } = new string[0];
+    public string[] Seeded { get; set; } = new[] { ""seed"" };
+}
+public class App
+{
+    public static void Main()
+    {
+        var h = new Holder();
+        JsonConvert.PopulateObject(""{\""Empty\"":[\""a\"",\""b\""],\""Seeded\"":[\""c\""]}"", h);
+        Console.WriteLine(string.Join("","", h.Empty) + ""|"" + string.Join("","", h.Seeded));
+    }
+}";
+        await RunAndCompare(code);
+    }
+
     [TestMethod]
     public async Task PopulatesMembersAndLeavesTheRestAlone()
     {
