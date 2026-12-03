@@ -75,6 +75,7 @@ Requirements: **Node** on `PATH` (or `/opt/node22/bin/node`) and a `Transpose.dl
 | `DeserializationTests` | member matching, case sensitivity, constructors, primitives, `object` targets |
 | `CollectionTests` | arrays, lists, sets, dictionaries, collection interfaces, nesting |
 | `AttributeTests` | `[JsonPropertyName]`, `[JsonIgnore]`, `[JsonInclude]`, `[JsonConstructor]`, `[JsonPropertyOrder]`, `[JsonNumberHandling]` |
+| `ObjectCreationHandlingTests` | `JsonObjectCreationHandling.Populate` from a member, a type and the options; what cannot be populated |
 | `OptionsTests` | naming policies, case insensitivity, ignore conditions, read switches, `JsonSerializerDefaults.Web` |
 | `BclTypeTests` | dates, times, GUIDs, URIs, versions, byte arrays, characters, nullables, 64-bit integers |
 | `PolymorphismTests` | `[JsonPolymorphic]` / `[JsonDerivedType]`, `$type`, run-time registration |
