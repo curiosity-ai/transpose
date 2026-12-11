@@ -30,6 +30,23 @@ public sealed class JsMinifierTests
             $"minifier produced an invalid `??`/`&&`/`||` mix: {min}");
     }
 
+    // The other direction: a logical expression as an operand of `??`. NUglify (1.21.15) strips the
+    // parentheses from a plain `a ?? (b && c)` and emits `a??b&&c`, a SyntaxError; this is why the
+    // emitter writes a bool operand as `!!(b && c)` (Emitter.EmitCoalesceOperand), a form it keeps.
+    // These rows fail if the minifier stops keeping that shield. (A (a && b) ?? c on the LEFT is kept.)
+    [DataTestMethod]
+    [DataRow("function f(){ return a ?? !!(b && c); }", "??!!(b&&c)")]
+    [DataRow("function g(){ return a ?? !!(b || c); }", "??!!(b||c)")]
+    [DataRow("function h(){ return (a && b) ?? c; }",   "(a&&b)??")]
+    [DataRow("function i(){ return (a || b) ?? c; }",   "(a||b)??")]
+    public void LogicalOperandOfCoalesceKeepsItsShield(string source, string mustContain)
+    {
+        var min = JsMinifier.Minify(source, "app.js");
+
+        StringAssert.Contains(min, mustContain,
+            $"minifier dropped the grouping around a logical operand of `??`: {min}");
+    }
+
     // NUglify evaluates a loose `<literal> == null` by coercing `null` to 0, so every FALSY literal
     // folds to the wrong answer (`0 == null` -> true, `0 != null` -> false, same for `''` and
     // `false`). We emitted `0 == null` for a lifted `x?.Count > 0` and the fold turned the guard into

@@ -44,5 +44,35 @@ public class Program
 """;
             await RunTest(code);
         }
+
+        /// <summary>
+        /// A parenthesized bool operand of <c>??</c>. The minifier (NUglify) strips the parentheses
+        /// from <c>a ?? (b &amp;&amp; c)</c>, leaving <c>a??b&amp;&amp;c</c>, which JavaScript refuses;
+        /// the emitter writes <c>a ?? !!(b &amp;&amp; c)</c>, which the minifier leaves alone.
+        /// </summary>
+        [TestMethod]
+        public async Task ParenthesizedLogicalOperandOfCoalesceSurvivesMinification()
+        {
+            var code = """
+using System;
+
+public class Program
+{
+    static bool? Maybe(bool? v) => v;
+
+    public static void Main()
+    {
+        bool? none = null;
+        bool? some = false;
+        int w = 5;
+        Console.WriteLine(none ?? (w > 0 && w < 10));
+        Console.WriteLine(none ?? (w > 9 || w < 3));
+        Console.WriteLine(some ?? (w > 0 && w < 10));
+        Console.WriteLine(Maybe(null) ?? (w > 0 && w < 10));
+    }
+}
+""";
+            await RunTest(code);
+        }
     }
 }
