@@ -391,6 +391,23 @@ public sealed partial class Emitter
             return;
         }
 
+        // A bool `&&` / `||` operand: the parentheses alone do not survive minification. NUglify
+        // drops them from `a ?? (b && c)` (the result, `a??b&&c`, is a SyntaxError that kills the
+        // whole chunk), but keeps them around `!!(b && c)`. C#'s `&&` / `||` on bool always yield a
+        // bool, so the double negation changes nothing.
+        var inner = operand;
+        while (inner is ParenthesizedExpressionSyntax paren) inner = paren.Expression;
+
+        if (inner is BinaryExpressionSyntax logical
+            && (logical.IsKind(SyntaxKind.LogicalAndExpression) || logical.IsKind(SyntaxKind.LogicalOrExpression))
+            && info.Type?.SpecialType == SpecialType.System_Boolean)
+        {
+            _w.Write("!!(");
+            EmitExpression(inner);
+            _w.Write(")");
+            return;
+        }
+
         var atomic = operand is IdentifierNameSyntax
             or LiteralExpressionSyntax
             or ParenthesizedExpressionSyntax
