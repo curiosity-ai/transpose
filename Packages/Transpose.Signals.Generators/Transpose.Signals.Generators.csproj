@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The source generator for Transpose.Signals ([Signal], [Memo], [Store]). An ordinary .NET
+       library that runs inside the compiler (tps, or the IDE's Roslyn), so it targets netstandard2.0
+       and binds the Roslyn API version that introduced partial properties (C# 13, Roslyn 4.12).
+       It is packed into the Transpose.Signals package under analyzers/dotnet/cs. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <!-- Release tracking files are for analyzers published on their own; this one ships inside Transpose.Signals. -->
+    <NoWarn>$(NoWarn);RS2008</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

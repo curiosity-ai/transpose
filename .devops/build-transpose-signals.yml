@@ -1,0 +1,96 @@
+variables:
+  transposeSignals: '$(Build.SourcesDirectory)/Packages/Transpose.Signals/Transpose.Signals.csproj'
+  transposeSignalsTests: '$(Build.SourcesDirectory)/Packages/Transpose.Signals.Tests/Transpose.Signals.Tests.csproj'
+  buildConfiguration: 'Release'
+  targetVersion: yy.M.$(build.buildId)
+
+pool:
+  vmImage: 'windows-latest'
+
+trigger:
+  branches:
+    include:
+    - master
+  paths:
+    include:
+    - Packages/Transpose.Signals/*
+    - Packages/Transpose.Signals.Generators/*
+    - Packages/Transpose.Signals.Tests/*
+    - .devops/build-transpose-signals.yml
+
+pr: none
+
+steps:
+- checkout: self
+
+- pwsh: |
+    Write-Host "Commit message: $env:COMMIT_MESSAGE"
+  env:
+    COMMIT_MESSAGE: $(Build.SourceVersionMessage)
+
+- task: UseDotNet@2
+  displayName: 'Use .NET 11.0 SDK'
+  inputs:
+    packageType: sdk
+    version: 11.x
+    # .NET 11's latest release is still an rc, so with previews excluded the task resolves no 11.x
+    # SDK at all and the build fails with the SDK missing. Drop this once 11.0 goes stable.
+    includePreviewVersions: true
+    installationPath: $(Agent.ToolsDirectory)/dotnet
+
+- task: PowerShell@2
+  displayName: 'Create CalVer Version'
+  inputs:
+    targetType: 'inline'
+    script: |
+      $dottedDate = (Get-Date).ToString("yy.M")
+      $buildID = $($env:BUILD_BUILDID)
+      $modBuildID = [int]$buildID % 65536  # ensure fits in int16
+      $newTargetVersion = "$dottedDate.$modBuildID"
+      Write-Host "##vso[task.setvariable variable=targetVersion;]$newTargetVersion"
+      Write-Host "Updated targetVersion to '$newTargetVersion'"
+
+- task: CmdLine@2
+  displayName: 'Install Transpose compiler'
+  inputs:
+    script: 'dotnet tool install --global Transpose.Compiler'
+
+- task: DotNetCoreCLI@2
+  displayName: 'restore nuget'
+  inputs:
+    command: 'restore'
+    projects: '$(transposeSignals)'
+
+- task: DotNetCoreCLI@2
+  displayName: 'build'
+  inputs:
+    command: 'build'
+    projects: '$(transposeSignals)'
+    arguments: '-c $(buildConfiguration) /p:Version=$(targetVersion)'
+
+# TESTS DISABLED ON CI DUE TO RESOURCE LIMITATION
+# Compiles the package in-process and runs each snippet as translated JavaScript on Node, with the
+# source generator loaded as an analyzer for the [Signal]/[Memo]/[Store] tests.
+# - task: DotNetCoreCLI@2
+#   displayName: 'test'
+#   inputs:
+#     command: 'test'
+#     projects: '$(transposeSignalsTests)'
+#     arguments: '-c $(buildConfiguration)'
+
+- task: DotNetCoreCLI@2
+  displayName: 'pack nuget'
+  inputs:
+    command: 'pack'
+    packagesToPack: '$(transposeSignals)'
+    configuration: '$(buildConfiguration)'
+    versioningScheme: 'off'
+    buildProperties: 'Version="$(targetVersion)"'
+
+- task: NuGetCommand@2
+  displayName: 'push nuget'
+  inputs:
+    command: 'push'
+    packagesToPush: '**/Transpose.Signals.$(targetVersion).nupkg'
+    nuGetFeedType: 'external'
+    publishFeedCredentials: 'nuget-curiosity-org'

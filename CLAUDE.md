@@ -128,6 +128,13 @@ Packages/                      # Additional binding libraries (all [assembly: Ex
 │                              #   simplified header model is deliberate (one value per name, a
 │                              #   response's headers never populated), and the suite also records the
 │                              #   eight bugs it turned up and now guards the fixes for
+├── Transpose.Signals/          #   package Transpose.Signals — fine-grained reactive state (State, Computed,
+│                              #   Watch, Scope, AsyncState, StateList, MapKeyed); real C#, no DOM. Packs
+│                              #   the generator below into analyzers/dotnet/cs (see its README)
+├── Transpose.Signals.Generators/ # the [Signal]/[Memo]/[Store] source generator (plain netstandard2.0
+│                              #   Roslyn component, built by dotnet before the package)
+├── Transpose.Signals.Tests/   #   MSTest suite: compiles the package in-process, runs snippets on Node,
+│                              #   loads the generator as an analyzer for the generated-property tests
 └── Transpose.Placeholders/    #   placeholder attributes (package Transpose.Placeholders)
 
 benchmarks/tesserae/           # git submodule: the benchmark corpus (see Performance below)
@@ -284,7 +291,7 @@ its own — hard-coding one is exactly what let the two drift, and it did: `Tran
 a reference assembly at 7.2 while `tps` rejected the same file at 14 over `class required`, a C# 11
 keyword. **No Transpose project pins `<LangVersion>`**; the SDK's injected value is the only one.
 
-Transpose.Core and all six `Packages/*` binding libraries currently transpile successfully.
+Transpose.Core and all seven `Packages/*` libraries currently transpile successfully.
 
 Which path `tps` takes for a project is decided by its **assembly name**, not by its resolved
 references: `outputBy: ClassPath` selects the runtime build only for the base library (assembly name
@@ -321,6 +328,29 @@ site (runtime + bundle + resources + `index.html`) or a package DLL (`--emit-pac
 design. There *is* an opt-in build cache (`--incremental`, off by default) — see
 **`TODO.incremental.md`** for what it reuses, why that is sound, and what it measures; a build with
 the cache disabled behaves exactly as it always did.
+
+#### Source generators run the way MSBuild picks them
+
+`tps` runs Roslyn source generators (`SourceGenerators`, `Transpose.Translator/Compilation`) over the
+project right after `CompilationBuilder` builds the compilation, and translates the result. Which
+generators run is decided the way MSBuild decides it, by `ProjectResolver` (`ResolvedProject.AnalyzerPaths`):
+
+- **A referenced package's `analyzers/` folder**: `analyzers/dotnet/cs` plus the neutral
+  `analyzers/dotnet`, or the highest `analyzers/dotnet/roslynX.Y/cs` not newer than the Roslyn `tps`
+  carries. Only the winning version of a package is read, transitive packages included, and
+  `ExcludeAssets`/`IncludeAssets` that drop `analyzers` are honoured.
+- **An `<Analyzer Include="…"/>` item**, and a **`ProjectReference` with `OutputItemType="Analyzer"`**:
+  its output DLL is loaded, and the project is neither compiled by `tps` nor referenced.
+
+Each generator DLL is loaded from bytes into a collectible context (so a rebuilt generator is picked up
+by a long-running host, and the file is not locked), cached by path, length and write time. Generators
+see global options: `build_property.RootNamespace`, `AssemblyName`, `ProjectDir`, `TargetFramework`,
+`Configuration` and `build_property.TransposeCompiler = tps`. A generator that throws fails the build
+with `TPS0011` naming it; an analyzer DLL that does not load is the warning `TPS0109`. Only generators
+run: analyzers' diagnostics are an IDE matter. A project with generators gives up the body-only
+incremental path (a generator can read any body), and the settings fingerprint hashes each analyzer
+DLL, so a changed generator rebuilds. `Transpose.Compiler.Library`'s `CompilationRequest` takes no
+analyzers yet. Covered by `SourceGeneratorTests`.
 
 #### The compiler and the IDE must read the same csproj
 
@@ -849,6 +879,17 @@ The short version:
   documented difference: it answers true only for a real collection, where .NET also answers true for lazy
   operators whose count it can work out cheaply — false is a permitted answer, but it is not always the
   *same* answer.
+- **Caller-information arguments are passed at the call site (`Emitter.CallerInfo.cs`).** An omitted
+  argument for a `[CallerMemberName]`, `[CallerLineNumber]`, `[CallerFilePath]` or
+  `[CallerArgumentExpression]` parameter is the constant Roslyn binds (`ArgumentKind.DefaultValue`), and
+  is written into the emitted call, in every call shape (named, `params`, by-ref, extension, base and
+  primary constructor initializers). Before, the callee's own default (usually null) arrived instead.
+  `CallerInfoTests`.
+- **A partial property runs its implementing half (`Emitter.BodyPart`).** The defining half of a C# 13
+  partial property or indexer is the symbol `GetMembers` returns and every use binds to, and its
+  accessors have no bodies, so reading its syntax made the property an auto-property: a plain slot, the
+  implementation dropped. The auto-property and field-backed checks and the accessor emission read the
+  implementing half instead. This is the shape source generators write. `PartialPropertyTests`.
 - **A positional pattern over a hand-written `Deconstruct` calls it (`TransposeR.decon`).** The method
   comes from Roslyn's `IRecursivePatternOperation.DeconstructSymbol` — instance, extension, generic — and
   is run with one out-holder per position before the sub-patterns test the values; tuples and records
