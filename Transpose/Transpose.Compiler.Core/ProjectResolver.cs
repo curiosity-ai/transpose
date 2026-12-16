@@ -78,6 +78,14 @@ internal sealed class ResolvedProject
     /// <summary>In separate-assembly mode, the built output DLLs of referenced projects — the
     /// consumer extracts their embedded JS/resources instead of recompiling their source.</summary>
     public List<string> ReferencedProjectDlls { get; init; } = new();
+
+    /// <summary>
+    /// The analyzer assemblies whose source generators run over this compilation, collected as MSBuild
+    /// collects them: the <c>analyzers/dotnet[/roslynX.Y]/cs</c> folder of every package the project
+    /// resolves (unless its <c>PackageReference</c> excludes analyzers), every <c>&lt;Analyzer&gt;</c>
+    /// item, and the output of every <c>ProjectReference</c> with <c>OutputItemType="Analyzer"</c>.
+    /// </summary>
+    public List<string> AnalyzerPaths { get; init; } = new();
 }
 
 internal static class ProjectResolver
@@ -152,9 +160,10 @@ internal static class ProjectResolver
         var visitedProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var projectDirs = new List<string>();
         var projectDlls = new List<string>();
+        var analyzers = new List<string>();
         var roots = NuGetRoots().Where(Directory.Exists).ToList();
         CollectProject(csprojPath, sources, references, visitedProjects, projectDirs, roots,
-            separateAssemblies, projectDlls, configuration, isRoot: true);
+            separateAssemblies, projectDlls, configuration, isRoot: true, analyzers);
 
         return new ResolvedProject
         {
@@ -172,6 +181,7 @@ internal static class ProjectResolver
                                    && !string.Equals(doc.Property("DebugSymbols")?.Trim(), "false", StringComparison.OrdinalIgnoreCase),
             ProjectDirs = projectDirs,
             ReferencedProjectDlls = projectDlls,
+            AnalyzerPaths = analyzers.Distinct(StringComparer.Ordinal).ToList(),
         };
     }
 
@@ -228,7 +238,8 @@ internal static class ProjectResolver
         bool separate,
         List<string> projectDlls,
         string configuration,
-        bool isRoot)
+        bool isRoot,
+        List<string> analyzers)
     {
         csprojPath = Path.GetFullPath(csprojPath);
         if (!visited.Add(csprojPath) || !File.Exists(csprojPath)) return;
@@ -245,8 +256,21 @@ internal static class ProjectResolver
             var asmAttrs = SynthesizeAssemblyAttributes(doc);
             if (asmAttrs is not null) sources.Add(("__TransposeAssemblyAttributes.g.cs", asmAttrs));
         }
-        foreach (var (name, path, version) in ResolvePackageReferenceDlls(doc, roots))
+        foreach (var (name, path, version) in ResolvePackageReferenceDlls(doc, roots, analyzers))
             MergePackageReference(references, name, path, version);
+
+        // <Analyzer Include="…"/> items: an explicit analyzer assembly. Only a project whose sources
+        // are in this compilation contributes its own.
+        if (!separate || isRoot)
+        {
+            foreach (var (item, declaringDir) in doc.Elements("Analyzer"))
+            {
+                var include = item.Attribute("Include")?.Value;
+                if (string.IsNullOrWhiteSpace(include)) continue;
+                foreach (var full in ExpandInclude(projectDir, declaringDir, include!.Replace('\\', '/')))
+                    analyzers.Add(Path.GetFullPath(full));
+            }
+        }
 
         foreach (var (pr, _) in doc.Elements("ProjectReference"))
         {
@@ -254,16 +278,26 @@ internal static class ProjectResolver
             if (string.IsNullOrWhiteSpace(include)) continue;
             var refPath = Path.GetFullPath(Path.Combine(projectDir, include!.Replace('\\', '/')));
 
+            // A generator project (OutputItemType="Analyzer") is an ordinary .NET project MSBuild has
+            // already built: its output runs as a generator here, and its sources are not Transpose
+            // code, so it is neither compiled nor referenced.
+            if (IsAnalyzerReference(pr))
+            {
+                if ((!separate || isRoot) && ProjectOutputDll(refPath, configuration) is { } generatorDll && File.Exists(generatorDll))
+                    analyzers.Add(generatorDll);
+                continue;
+            }
+
             if (separate)
             {
                 // Reference the dependency's built DLL (and, recursively, everything *it* references)
                 // so types it exposes bind, but not its source or resources.
-                CollectReferencedProjectPackages(refPath, references, visited, projectDlls, roots, configuration);
+                CollectReferencedProjectPackages(refPath, references, visited, projectDlls, roots, configuration, analyzers);
             }
             else
             {
                 CollectProject(refPath, sources, references, visited, projectDirs, roots,
-                    separate, projectDlls, configuration, isRoot: false);
+                    separate, projectDlls, configuration, isRoot: false, analyzers);
             }
         }
     }
@@ -285,7 +319,8 @@ internal static class ProjectResolver
         HashSet<string> visited,
         List<string> projectDlls,
         List<string> roots,
-        string configuration)
+        string configuration,
+        List<string> analyzers)
     {
         refPath = Path.GetFullPath(refPath);
         var dll = ProjectOutputDll(refPath, configuration);
@@ -297,16 +332,17 @@ internal static class ProjectResolver
 
         if (!visited.Add(refPath) || ProjectXml.TryLoad(refPath) is not { } refDoc) return;
 
-        foreach (var (name, path, version) in ResolvePackageReferenceDlls(refDoc, roots))
+        // A package's analyzers flow to the projects that reference it, as NuGet makes them.
+        foreach (var (name, path, version) in ResolvePackageReferenceDlls(refDoc, roots, analyzers))
             MergePackageReference(references, name, path, version);
 
         var refDir = Path.GetDirectoryName(refPath)!;
         foreach (var (nested, _) in refDoc.Elements("ProjectReference"))
         {
             var ninc = nested.Attribute("Include")?.Value;
-            if (string.IsNullOrWhiteSpace(ninc)) continue;
+            if (string.IsNullOrWhiteSpace(ninc) || IsAnalyzerReference(nested)) continue;
             CollectReferencedProjectPackages(Path.GetFullPath(Path.Combine(refDir, ninc!.Replace('\\', '/'))),
-                references, visited, projectDlls, roots, configuration);
+                references, visited, projectDlls, roots, configuration, analyzers);
         }
     }
 
@@ -347,7 +383,7 @@ internal static class ProjectResolver
             foreach (var (pr, _) in doc.Elements("ProjectReference"))
             {
                 var include = pr.Attribute("Include")?.Value;
-                if (string.IsNullOrWhiteSpace(include)) continue;
+                if (string.IsNullOrWhiteSpace(include) || IsAnalyzerReference(pr)) continue;
                 Visit(Path.GetFullPath(Path.Combine(dir, include!.Replace('\\', '/'))), isRoot: false);
             }
             if (!isRoot) order.Add(csproj);   // post-order → dependencies precede this project
@@ -411,7 +447,7 @@ internal static class ProjectResolver
         foreach (var (pr, _) in doc.Elements("ProjectReference"))
         {
             var include = pr.Attribute("Include")?.Value;
-            if (string.IsNullOrWhiteSpace(include)) continue;
+            if (string.IsNullOrWhiteSpace(include) || IsAnalyzerReference(pr)) continue;
             var depDll = ProjectOutputDll(Path.GetFullPath(Path.Combine(dir, include!.Replace('\\', '/'))), configuration);
             if (depDll is null || !File.Exists(depDll) || File.GetLastWriteTimeUtc(depDll) > dllTime) return false;
         }
@@ -580,10 +616,12 @@ internal static class ProjectResolver
     /// Tesserae that GraphKit's nuspec declares, ignoring the version written right there in the
     /// csproj.
     /// </summary>
-    private static IEnumerable<(string name, string path, string version)> ResolvePackageReferenceDlls(ProjectXml doc, List<string> roots)
+    private static IEnumerable<(string name, string path, string version)> ResolvePackageReferenceDlls(
+        ProjectXml doc, List<string> roots, List<string>? analyzers = null)
     {
         // pkgId → the version the project declares (highest, if it declares one id twice).
         var declared = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var noAnalyzers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (pr, _) in doc.Elements("PackageReference"))
         {
             var id = pr.Attribute("Include")?.Value ?? pr.Attribute("Update")?.Value;
@@ -591,9 +629,63 @@ internal static class ProjectResolver
             if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(version)) continue;
             if (!declared.TryGetValue(id!, out var already) || CompareVersions(version!, already) > 0)
                 declared[id!] = version!;
+            if (ExcludesAnalyzers(pr)) noAnalyzers.Add(id!);
         }
 
-        return ResolveDeclaredPackages(declared, roots);
+        return ResolveDeclaredPackages(declared, roots, analyzers, noAnalyzers);
+    }
+
+    /// <summary>Whether a <c>PackageReference</c>'s asset filter leaves its analyzers out
+    /// (<c>ExcludeAssets="analyzers"</c>/<c>"all"</c>, or an <c>IncludeAssets</c> that does not name them).</summary>
+    private static bool ExcludesAnalyzers(XElement pr)
+    {
+        static string? Read(XElement e, string name)
+            => e.Attribute(name)?.Value ?? e.Element(e.Name.Namespace + name)?.Value;
+        static bool Names(string? list, string asset)
+            => list is not null && list.Split(';', ',').Select(x => x.Trim())
+                .Any(x => x.Equals(asset, StringComparison.OrdinalIgnoreCase) || x.Equals("all", StringComparison.OrdinalIgnoreCase));
+
+        if (Names(Read(pr, "ExcludeAssets"), "analyzers")) return true;
+        var include = Read(pr, "IncludeAssets");
+        return include is not null && !Names(include, "analyzers");
+    }
+
+    /// <summary>A <c>ProjectReference</c> that brings in a generator/analyzer rather than a library:
+    /// <c>OutputItemType="Analyzer"</c> (the standard way to consume a generator from the same solution).</summary>
+    private static bool IsAnalyzerReference(XElement pr)
+    {
+        var kind = pr.Attribute("OutputItemType")?.Value ?? pr.Element(pr.Name.Namespace + "OutputItemType")?.Value;
+        return kind is not null && kind.Trim().Equals("Analyzer", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The C# analyzer assemblies a package ships, chosen as the .NET SDK chooses them: under
+    /// <c>analyzers/dotnet</c>, the highest <c>roslynX.Y</c> folder this compiler's Roslyn satisfies if
+    /// the package has versioned folders, else the unversioned one; in it, the language-neutral DLLs
+    /// and those under <c>cs</c>.
+    /// </summary>
+    internal static IEnumerable<string> PackageAnalyzers(string pkgDir)
+    {
+        var dotnet = Path.Combine(pkgDir, "analyzers", "dotnet");
+        if (!Directory.Exists(dotnet)) yield break;
+
+        var roslyn = typeof(Microsoft.CodeAnalysis.CSharp.CSharpCompilation).Assembly.GetName().Version ?? new Version(0, 0);
+        var versioned = Directory.GetDirectories(dotnet, "roslyn*")
+            .Select(d => (dir: d, v: Version.TryParse(Path.GetFileName(d).Substring("roslyn".Length), out var v) ? v : null))
+            .Where(x => x.v is not null)
+            .ToList();
+        var folder = dotnet;
+        if (versioned.Count > 0)
+        {
+            var best = versioned.Where(x => x.v! <= roslyn).OrderByDescending(x => x.v).FirstOrDefault();
+            if (best.dir is null) yield break;
+            folder = best.dir;
+        }
+
+        foreach (var dll in Directory.GetFiles(folder, "*.dll").OrderBy(f => f, StringComparer.Ordinal)) yield return dll;
+        var cs = Path.Combine(folder, "cs");
+        if (Directory.Exists(cs))
+            foreach (var dll in Directory.GetFiles(cs, "*.dll").OrderBy(f => f, StringComparer.Ordinal)) yield return dll;
     }
 
     /// <summary>
@@ -617,8 +709,11 @@ internal static class ProjectResolver
     /// transitively, and between two transitive candidates the higher version wins.
     /// </summary>
     private static IEnumerable<(string name, string path, string version)> ResolveDeclaredPackages(
-        Dictionary<string, string> declared, List<string> roots)
+        Dictionary<string, string> declared, List<string> roots,
+        List<string>? analyzers = null, HashSet<string>? noAnalyzers = null)
     {
+        // pkgId → the analyzer DLLs of the version that wins, by the same precedence as its assemblies.
+        var analyzersByPackage = new Dictionary<string, (string version, bool declared, List<string> dlls)>(StringComparer.OrdinalIgnoreCase);
         var resolved = new Dictionary<string, (string path, string version, bool declared)>(StringComparer.OrdinalIgnoreCase);
         var visited  = new HashSet<string>(StringComparer.OrdinalIgnoreCase);                     // pkgId@version
         var queue    = new Queue<(string id, string version, bool isDeclared)>();
@@ -648,6 +743,14 @@ internal static class ProjectResolver
                 .FirstOrDefault(Directory.Exists);
             if (pkgDir is null) continue;
 
+            if (analyzers is not null && !(noAnalyzers?.Contains(id) ?? false))
+            {
+                var dlls = PackageAnalyzers(pkgDir).ToList();
+                if (!analyzersByPackage.TryGetValue(id, out var current)
+                    || (!current.declared && (isDeclared || CompareVersions(version, current.version) > 0)))
+                    analyzersByPackage[id] = (version, isDeclared, dlls);
+            }
+
             var libDir = BestLibDir(pkgDir);
             if (libDir is not null)
             {
@@ -676,6 +779,10 @@ internal static class ProjectResolver
             }
             catch { /* best-effort transitive resolution */ }
         }
+
+        if (analyzers is not null)
+            foreach (var entry in analyzersByPackage.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+                analyzers.AddRange(entry.Value.dlls);
 
         return resolved.Select(kv => (kv.Key, kv.Value.path, kv.Value.version));
 

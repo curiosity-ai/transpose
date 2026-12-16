@@ -58,6 +58,9 @@ internal static class MsBuildDiagnostic
     public const string CodeCompilerTooOld          = "TPS0008";
     public const string CodeRestoreFailed           = "TPS0009";
     public const string CodeRestoreNoSource         = "TPS0010";
+    // Raised by the translator (SourceGenerators.cs), which cannot see this class; listed here so the
+    // numbering stays in one place.
+    public const string CodeSourceGeneratorFailed   = "TPS0011";
     public const string CodeReferenceNotFound       = "TPS0100";
     public const string CodeMissingRuntimeBundle    = "TPS0101";
     public const string CodeTimingJsonNotWritten    = "TPS0102";
@@ -67,6 +70,7 @@ internal static class MsBuildDiagnostic
     public const string CodeDontLoadReferenceUnmatched = "TPS0106";
     public const string CodeDanglingModuleImport    = "TPS0107";
     public const string CodeRestoreIncomplete       = "TPS0108";
+    public const string CodeAnalyzerNotLoaded       = "TPS0109";
 
     /// <summary>Formats a Roslyn diagnostic, pointing at its source location when it has one.</summary>
     public static string Format(Diagnostic d)
