@@ -491,7 +491,7 @@ public sealed partial class Emitter
                     if (primaryBase is not null && _model.GetSymbolInfo(primaryBase).Symbol is IMethodSymbol baseCtor)
                     {
                         _w.Write($"{TypeRef(bt)}.{ExternalAwareCtorName(baseCtor)}.call(this");
-                        if (primaryBase.ArgumentList.Arguments.Count > 0) { _w.Write(", "); EmitArguments(primaryBase.ArgumentList, baseCtor); }
+                        if (HasArgumentsToEmit(primaryBase.ArgumentList, baseCtor)) { _w.Write(", "); EmitArguments(primaryBase.ArgumentList, baseCtor); }
                         _w.WriteLine(");");
                     }
                     else

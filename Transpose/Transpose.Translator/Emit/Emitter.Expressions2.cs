@@ -233,7 +233,7 @@ public sealed partial class Emitter
         {
             var baseAccess = symbol.IsStatic ? "" : ".prototype";
             _w.Write($"{TypeRef(symbol.ContainingType)}{baseAccess}.{TransposeNaming.MemberJsName(symbol)}.call(this");
-            if (invocation.ArgumentList.Arguments.Count > 0) { _w.Write(", "); EmitArguments(invocation.ArgumentList, symbol); }
+            if (HasArgumentsToEmit(invocation.ArgumentList, symbol)) { _w.Write(", "); EmitArguments(invocation.ArgumentList, symbol); }
             _w.Write(")");
             return;
         }
@@ -249,7 +249,7 @@ public sealed partial class Emitter
             var lead = EmitLeadingTypeArgs(symbol);
             if (lead) _w.Write(", ");
             if (receiverExpr is not null) EmitExtensionReceiver(receiverExpr, reducedFrom); else _w.Write(condRecv!);
-            if (invocation.ArgumentList.Arguments.Count > 0)
+            if (HasArgumentsToEmit(invocation.ArgumentList, symbol))
             {
                 _w.Write(", ");
                 EmitArguments(invocation.ArgumentList, symbol, threadTypeArgs: false);
@@ -650,6 +650,7 @@ public sealed partial class Emitter
     private void EmitByRefInvocation(InvocationExpressionSyntax invocation, IMethodSymbol symbol)
     {
         var args = invocation.ArgumentList.Arguments;
+        var callerInfo = CallerInfoArguments(invocation.ArgumentList, symbol);
         var holders = new string?[args.Count];
 
         // The whole invocation is the await scope, receiver included — the reported failure was
@@ -769,6 +770,7 @@ public sealed partial class Emitter
             }
             var lastSlot = -1;
             for (var k = 0; k < slotArg.Length; k++) if (slotArg[k] >= 0) lastSlot = k;
+            lastSlot = Math.Max(lastSlot, LastIndexOfValue(callerInfo));
             for (var k = 0; k <= lastSlot; k++)
             {
                 if (!first) _w.Write(", ");
@@ -783,7 +785,8 @@ public sealed partial class Emitter
                 else
                     // Omitted optional (a gap a JS call can't skip) → `void 0`, so the callee's
                     // `arg === undefined` default check applies its default (see EmitArguments).
-                    _w.Write("void 0");
+                    // A caller-info parameter gets the value C# supplies (Emitter.CallerInfo.cs).
+                    _w.Write(callerInfo?[k] ?? "void 0");
             }
         }
         else
@@ -795,6 +798,13 @@ public sealed partial class Emitter
                 if (holders[i] is not null) _w.Write(holders[i]!);
                 else EmitExpressionConverted(args[i].Expression, i < symbol.Parameters.Length ? symbol.Parameters[i].Type : null,
                     IsForeignJsSlot(symbol));
+            }
+            var lastCallerInfo = LastIndexOfValue(callerInfo);
+            for (var i = args.Count; i <= lastCallerInfo; i++)
+            {
+                if (!first) _w.Write(", ");
+                first = false;
+                _w.Write(callerInfo![i] ?? "void 0");
             }
         }
         _w.Write("); ");
@@ -914,6 +924,9 @@ public sealed partial class Emitter
         // A call into hand-written JavaScript: a `long`/`ulong` parameter of it is a plain number,
         // so a managed Int64 argument is unwrapped on the way in (Emitter.Foreign64.cs).
         var foreignCallee = IsForeignJsSlot(method);
+        // Omitted [CallerMemberName]/[CallerArgumentExpression]/… arguments: C# supplies them at the
+        // call site, so they are passed like written ones (Emitter.CallerInfo.cs).
+        var callerInfo = CallerInfoArguments(argList, method);
 
         // Reorder named arguments to parameter order when we know the method.
         if (method is not null && args.Any(a => a.NameColon is not null))
@@ -960,6 +973,7 @@ public sealed partial class Emitter
             // omitted optionals are left off (the callee supplies its own defaults).
             var lastProvided = -1;
             for (var i = 0; i < ordered.Length; i++) if (ordered[i] is not null) lastProvided = i;
+            lastProvided = Math.Max(lastProvided, LastIndexOfValue(callerInfo));
 
             // "Effectively reordered": the provided arguments' parameter indices are not ascending in
             // SOURCE order, so emitting them in parameter order would change the order side-effecting
@@ -994,7 +1008,7 @@ public sealed partial class Emitter
                 {
                     if (i > 0) _w.Write(", ");
                     var src = Array.IndexOf(paramIndexOf, i);
-                    _w.Write(src >= 0 ? $"$[{src}]" : "void 0");
+                    _w.Write(src >= 0 ? $"$[{src}]" : callerInfo?[i] ?? "void 0");
                 }
                 _w.Write("]; ");
                 CloseIife(reorderHasAwait);
@@ -1012,7 +1026,8 @@ public sealed partial class Emitter
                     // one) is passed as `void 0` (undefined), not its default value: the callee applies
                     // its own default via `if (arg === undefined) arg = <default>`, matching the legacy
                     // compiler. Passing `null` would defeat that check when the default is non-null.
-                    _w.Write("void 0");
+                    // A caller-info parameter is the exception: its value comes from the call site.
+                    _w.Write(callerInfo?[i] ?? "void 0");
                 }
                 else if (i == paramsIdx && paramsElements is { Count: > 1 })
                 {
@@ -1098,7 +1113,7 @@ public sealed partial class Emitter
                 // the params array shifted into the optional's slot (e.g. M("x") on
                 // M(string,int=7,params object[]) emitted M("x", []) — [] landed in the int slot).
                 if (i < args.Count) EmitExpressionConverted(args[i].Expression, method.Parameters[i].Type, foreignCallee);
-                else _w.Write("void 0");
+                else _w.Write(callerInfo?[i] ?? "void 0");
             }
 
             var trailing = args.Skip(fixedCount).ToList();
@@ -1139,6 +1154,15 @@ public sealed partial class Emitter
             if (i > 0 || lead) _w.Write(", ");
             var targetType = method is not null && i < method.Parameters.Length ? method.Parameters[i].Type : null;
             EmitExpressionConverted(args[i].Expression, targetType, foreignCallee);
+        }
+
+        // Trailing omitted optionals are normally left off for the callee to default; caller-info ones
+        // are passed, with `void 0` for any ordinary optional between them and the written arguments.
+        var lastCallerInfo = LastIndexOfValue(callerInfo);
+        for (var i = args.Count; i <= lastCallerInfo; i++)
+        {
+            if (i > 0 || lead) _w.Write(", ");
+            _w.Write(callerInfo![i] ?? "void 0");
         }
     }
 

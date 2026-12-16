@@ -63,7 +63,7 @@ This file tracks the implementation status of pending C# language features.
 - [ ] **Extended Property Patterns**: `{ Prop.Child: 1 }`. (Priority: High)
 - [ ] **Lambda Improvements**: Attributes, explicit return types. (Priority: Medium)
 - [ ] **Sealed ToString in Records**: `sealed override ToString()`. (Priority: Low)
-- [ ] **CallerArgumentExpression**: `[CallerArgumentExpression("p")]`. (Priority: High)
+- [x] **CallerArgumentExpression**: `[CallerArgumentExpression("p")]`, with `[CallerMemberName]`, `[CallerLineNumber]` and `[CallerFilePath]`: the omitted argument is passed at the call site (`Emitter.CallerInfo.cs`, `CallerInfoTests`). (Priority: High)
 - [ ] **AsyncMethodBuilder Attribute**: On methods. (Priority: Not Important)
 
 ## C# 11.0
