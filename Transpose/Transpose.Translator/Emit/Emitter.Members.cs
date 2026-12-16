@@ -892,7 +892,7 @@ public sealed partial class Emitter
                         && !IsExternProperty(p)
                         && !p.IsImplicitlyDeclared
                         && p.DeclaringSyntaxReferences.Length > 0
-                        && p.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is PropertyDeclarationSyntax)
+                        && BodyPart(p).DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is PropertyDeclarationSyntax)
             .ToList();
         // Indexers → get_Item/set_Item under methods handled separately (skip for now).
         if (props.Count == 0) return;
@@ -978,7 +978,7 @@ public sealed partial class Emitter
     internal static bool IsFieldBackedProperty(IPropertySymbol p)
     {
         if (p.IsStatic || p.IsIndexer || p.IsAbstract) return false;
-        if (p.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not PropertyDeclarationSyntax { AccessorList: { } accessors })
+        if (BodyPart(p).DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not PropertyDeclarationSyntax { AccessorList: { } accessors })
             return false;
         var anyAuto = accessors.Accessors.Any(a => a.Body is null && a.ExpressionBody is null);
         var anyBodied = accessors.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null);
@@ -996,6 +996,9 @@ public sealed partial class Emitter
 
     private void EmitAccessorBody(IMethodSymbol accessor, bool isGetter)
     {
+        // A partial property's bodies are on its implementing half (see BodyPart).
+        accessor = accessor.PartialImplementationPart ?? accessor;
+
         // [Script(...)] on the accessor (or its property) supplies a raw JS body.
         var accessorScript = TransposeNaming.GetScriptBody(accessor)
             ?? (accessor.AssociatedSymbol is { } assoc ? TransposeNaming.GetScriptBody(assoc) : null);

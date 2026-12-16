@@ -92,6 +92,7 @@ This file tracks the implementation status of pending C# language features.
 
 ## C# 13.0
 
+- [x] **Partial Properties and Indexers**: the implementing half's accessors are emitted (`Emitter.BodyPart`, `PartialPropertyTests`). (Priority: High)
 - [ ] **Params Collections**: `params List<int>`. (Priority: Medium)
 - [ ] **Lock Object**: `System.Threading.Lock`. (Priority: Not Important)
 - [ ] **Implicit Index Access**: `^1` in object initializers. (Priority: Medium)
