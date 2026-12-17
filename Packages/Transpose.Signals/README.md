@@ -28,6 +28,7 @@ last.Value  = "King";
 | `AsyncState<T>` | A value loaded by a `Task`. Reloads when what the loader read changes, keeps the last value while it reloads, cancels stale loads. `.IsLoading`, `.Error`, `.Value`. |
 | `StateList<T>` | A list whose reads are tracked. One notification per change. |
 | `Signals.MapKeyed` | Maps a list by key. An item's output and its scope live as long as its key. |
+| `IReadable<T>` | What `State<T>`, `Computed<T>` and `AsyncState<T>` have in common (`.Value`, `.Peek()`), for a library that takes any of them. |
 
 Rules:
 
@@ -40,7 +41,9 @@ Rules:
   `Signals.OnCleanup(...)` registers a callback on the current owner.
 - **Errors go to the nearest scope with a handler**, else to `Signals.SetUnhandledErrorHandler`
   (default: `console.error`). A computed keeps its exception and throws it on every read.
-- **A watch that keeps changing what it reads is stopped** after 100,000 runs in one flush.
+- **A watch that keeps changing what it reads is stopped** after 100 runs in one flush (or 100,000
+  runs of all watches), and the cycle is reported as its error. It runs again when a value it reads
+  changes.
 - **An unobserved computed holds nothing.** It unsubscribes from its sources when its last observer
   goes away, and checks versions on the next read instead.
 

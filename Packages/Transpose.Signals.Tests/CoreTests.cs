@@ -234,16 +234,27 @@ public class CoreTests : SignalsTestBase
     }
 
     [TestMethod]
-    public async Task AWatchThatKeepsWritingWhatItReadsIsStopped()
+    public async Task AWatchThatKeepsWritingWhatItReadsIsStoppedAndReported()
     {
         await Run(Program("""
-            Signals.SetScheduler(null);
             var a = new State<int>(0);
-            var w = new Watch(() => a.Value = a.Value + 1);
-            try { Signals.Flush(); } catch (InvalidOperationException e) { Console.WriteLine(e.Message.Contains("kept changing") ? "cycle stopped" : e.Message); }
-            await Task.CompletedTask;
+            var other = new State<int>(0);
+            var scope = Scope.Root("screen").OnError(e => Console.WriteLine("boundary: " + e.Message));
+            scope.Run(() => new Watch(() => a.Value = a.Value + 1, "loop"));
+            var w = new Watch(() => Console.WriteLine("other " + other.Value));
+            other.Value = 1;
+            await Tick();
+            Console.WriteLine("a stopped at " + a.Value);
+            other.Value = 2;
+            await Tick();
+            Console.WriteLine("a still " + a.Value);
             """), """
-            cycle stopped
+            other 0
+            other 1
+            boundary: Transpose.Signals: 'loop' kept changing a value it depends on (100 runs of it in one flush); it is stopped until a value it reads changes again.
+            a stopped at 101
+            other 2
+            a still 101
             """);
     }
 
@@ -279,6 +290,27 @@ public class CoreTests : SignalsTestBase
             explicit
             () => count.Value * 2
             () => Console.WriteLine(doubled.Value)
+            """);
+    }
+
+    [TestMethod]
+    public async Task EveryReadableValueGoesThroughIReadable()
+    {
+        await Run(Program("""
+            var s = new State<int>(2);
+            IReadable<int> a = s;
+            IReadable<int> b = new Computed<int>(() => s.Value * 10);
+            IReadable<object> c = new State<string>("x");
+            var w = new Watch(() => Console.WriteLine("watch " + a.Value + " " + b.Value + " " + c.Value));
+            s.Value = 3;
+            Console.WriteLine("peek " + a.Peek() + " " + b.Peek());
+            await Tick();
+            Console.WriteLine(a is IReadable<int>);
+            """), """
+            watch 2 20 x
+            peek 3 30
+            watch 3 30 x
+            True
             """);
     }
 }

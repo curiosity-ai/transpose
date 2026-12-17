@@ -19,7 +19,7 @@ namespace Transpose.Signals
     /// changes. The function runs as the owner of what it creates, which is disposed before each rerun.
     /// </para>
     /// </summary>
-    public sealed class Computed<T> : Observer, ISource
+    public sealed class Computed<T> : Observer, ISource, IReadable<T>
     {
         private readonly Func<T> _fn;
         private readonly IEqualityComparer<T> _comparer;

@@ -10,7 +10,7 @@ namespace Transpose.Signals
     /// equal to the current one (by the comparer, <see cref="EqualityComparer{T}.Default"/> unless one is
     /// given) changes nothing and notifies no one.
     /// </summary>
-    public sealed class State<T> : ISource
+    public sealed class State<T> : ISource, IReadable<T>
     {
         private T _value;
         private long _version;

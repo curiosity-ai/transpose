@@ -53,15 +53,23 @@ namespace Transpose.Signals
 
         internal static void SetScheduler(Action<Action> scheduler) => _scheduler = scheduler;
 
-        /// <summary>The most watch runs one flush allows before it stops and reports a cycle: a watch
-        /// that writes to something it reads would otherwise run for ever.</summary>
+        /// <summary>The most times one watch may run in one flush. A watch that writes to something it
+        /// reads would otherwise run for ever; past this it is stopped for the flush and the cycle is
+        /// reported as its error, so the nearest error boundary shows it.</summary>
+        internal const int MaxRunsPerWatch = 100;
+
+        /// <summary>The most watch runs one flush allows in all, a last guard against a cycle that goes
+        /// through many watches.</summary>
         internal const int MaxRunsPerFlush = 100000;
+
+        private static long _flushId;
 
         internal static void Flush()
         {
             _scheduled = false;
             if (_flushing) return;
             _flushing = true;
+            var flushId = ++_flushId;
             var runs = 0;
             try
             {
@@ -76,13 +84,23 @@ namespace Transpose.Signals
                     {
                         watch.Queued = false;
                         if (watch.IsDisposed) continue;
-                        if (++runs > MaxRunsPerFlush)
+
+                        if (watch.FlushId != flushId)
                         {
-                            Queue.Clear();
-                            throw new InvalidOperationException(
-                                "Transpose.Signals: a watch kept changing state it depends on (" + MaxRunsPerFlush
-                                + " runs in one flush). Last: " + watch.Name);
+                            watch.FlushId = flushId;
+                            watch.RunsInFlush = 0;
                         }
+
+                        if (++watch.RunsInFlush > MaxRunsPerWatch || ++runs > MaxRunsPerFlush)
+                        {
+                            watch.Skip();
+                            watch.HandleError(new InvalidOperationException(
+                                "Transpose.Signals: '" + watch.Name + "' kept changing a value it depends on ("
+                                + (watch.RunsInFlush > MaxRunsPerWatch ? MaxRunsPerWatch + " runs of it" : MaxRunsPerFlush + " runs in all")
+                                + " in one flush); it is stopped until a value it reads changes again."));
+                            continue;
+                        }
+
                         watch.RunIfStale();
                     }
                 }
@@ -105,7 +123,7 @@ namespace Transpose.Signals
         internal static void ReportUnhandled(Exception ex)
         {
             if (UnhandledError != null) UnhandledError(ex);
-            else ConsoleError("Transpose.Signals: unhandled error in a watch", ex);
+            else ConsoleError("Transpose.Signals: unhandled error in a watch: " + ex.Message, ex);
         }
 
         internal static Action<string> Warning;

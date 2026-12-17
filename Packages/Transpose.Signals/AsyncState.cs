@@ -18,7 +18,7 @@ namespace Transpose.Signals
     /// it after a load failed throws the error, which goes to the nearest scope with an error handler.
     /// </para>
     /// </summary>
-    public sealed class AsyncState<T> : Owner
+    public sealed class AsyncState<T> : Owner, IReadable<T>
     {
         private readonly Func<CancellationToken, Task<T>> _load;
         private readonly State<T> _value;

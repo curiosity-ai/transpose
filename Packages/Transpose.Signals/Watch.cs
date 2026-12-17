@@ -21,6 +21,10 @@ namespace Transpose.Signals
         private bool _stale;
         internal bool Queued;
 
+        // How many times the watch ran in the flush numbered FlushId (see Runtime.Flush).
+        internal long FlushId;
+        internal int RunsInFlush;
+
         /// <param name="fn">The side effect. What it reads becomes its dependencies.</param>
         /// <param name="name">A name for diagnostics. Defaults to the text of <paramref name="fn"/>.</param>
         public Watch(Action fn, string name = null, [CallerArgumentExpression("fn")] string expression = null)
@@ -45,6 +49,9 @@ namespace Transpose.Signals
             _stale = false;
             if (SourcesChanged()) Run();
         }
+
+        /// <summary>Drops a pending rerun without running it (the flush stopped a cycle).</summary>
+        internal void Skip() => _stale = false;
 
         private void Run()
         {
