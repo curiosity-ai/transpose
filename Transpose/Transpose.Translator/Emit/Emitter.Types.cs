@@ -764,6 +764,14 @@ public sealed partial class Emitter
     internal static bool IsExternProperty(IPropertySymbol prop)
         => prop.IsExtern || prop.GetMethod is { IsExtern: true } || prop.SetMethod is { IsExtern: true };
 
+    /// <summary>
+    /// The declaration that carries a property's accessor bodies. For a C# 13 partial property that
+    /// is the implementing half: the defining half (the symbol <c>GetMembers</c> returns, and every use
+    /// site binds to) has bodiless accessors, so reading its syntax made every partial property look
+    /// like an auto-property and dropped the implementation.
+    /// </summary>
+    internal static IPropertySymbol BodyPart(IPropertySymbol prop) => prop.PartialImplementationPart ?? prop;
+
     internal static bool IsAutoProperty(IPropertySymbol prop)
     {
         // Not an auto-property: treating one as such invented a phantom backing field that then leaked
@@ -771,7 +779,7 @@ public sealed partial class Emitter
         // runtime value IS its JS string).
         if (IsExternProperty(prop)) return false;
 
-        foreach (var reference in prop.DeclaringSyntaxReferences)
+        foreach (var reference in BodyPart(prop).DeclaringSyntaxReferences)
         {
             if (reference.GetSyntax() is PropertyDeclarationSyntax decl)
             {

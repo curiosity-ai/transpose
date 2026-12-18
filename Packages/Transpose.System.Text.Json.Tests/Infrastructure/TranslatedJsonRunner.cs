@@ -76,14 +76,14 @@ public static class TranslatedJsonRunner
     /// Translates <paramref name="csharpCode"/> (which may use <c>System.Text.Json.*</c>), runs it on
     /// Node with the package runtime loaded, and returns the trimmed console output.
     /// </summary>
-    public static async Task<string> RunAsync(string csharpCode)
+    public static async Task<string> RunAsync(string csharpCode, bool withSignals = false)
     {
         var package = _package.Value;
 
         var result = new RoslynTranslator().Translate(
             new[] { ("App.cs", csharpCode) },
             CompilationBuilder.DefaultAssemblyName,
-            extraReferencePaths: new[] { package.ReferenceDllPath },
+            extraReferencePaths: withSignals ? new[] { package.ReferenceDllPath, SignalsPackage.DllPath } : new[] { package.ReferenceDllPath },
             preprocessorSymbols: new[] { "DEBUG", "TRACE" });
 
         if (!result.Success)
@@ -98,6 +98,7 @@ public static class TranslatedJsonRunner
         // the only runtime state those add is the type cache, so initialise it here.
         var full =
             RoslynTranslator.LoadRuntime() + "\n" +
+            (withSignals ? SignalsPackage.Javascript + "\n" : "") +
             package.GlueJavascript + "\n" +
             package.JsonSerializerJavascript + "\n" +
             "System.Text.Json.$cache = System.Text.Json.$cache || [];\n" +

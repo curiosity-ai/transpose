@@ -58,10 +58,11 @@ public sealed class RoslynTranslator
         IEnumerable<string>? preprocessorSymbols = null,
         LanguageVersion languageVersion = LanguageVersion.Latest,
         bool reflectionEnabled = true,
-        MetadataTarget metadataTarget = MetadataTarget.Inline)
+        MetadataTarget metadataTarget = MetadataTarget.Inline,
+        IReadOnlyList<string>? analyzerPaths = null)
     {
         var r = BuildAssembly(sources, assemblyName, extraReferencePaths, preprocessorSymbols,
-            languageVersion, reflectionEnabled, metadataTarget, emitAssembly: false);
+            languageVersion, reflectionEnabled, metadataTarget, emitAssembly: false, analyzerPaths: analyzerPaths);
         return new TranslationResult(r.Javascript, r.Diagnostics, r.MetadataJavascript);
     }
 
@@ -93,7 +94,10 @@ public sealed class RoslynTranslator
         int maxChunkBytes = Emitter.DefaultMaxChunkBytes,
         bool alsoEmitBundle = false,
         ChunkOracle? chunkOracle = null,
-        Action<string, string?>? javaScriptReady = null)
+        Action<string, string?>? javaScriptReady = null,
+        IReadOnlyList<string>? analyzerPaths = null,
+        IReadOnlyDictionary<string, string>? generatorOptions = null,
+        string? generatedFilesDirectory = null)
     {
         CompileProgress.Report("parsing sources + resolving references");
         var compilation = PhaseTimings.Measure("build compilation (parse + references)", () =>
@@ -101,6 +105,21 @@ public sealed class RoslynTranslator
                 sources, assemblyName, languageVersion,
                 extraReferencePaths: extraReferencePaths,
                 preprocessorSymbols: preprocessorSymbols));
+
+        // Source generators run before anything reads the compilation, so their output is scanned,
+        // diagnosed and translated like the project's own files (SourceGenerators.cs).
+        var generatorDiagnostics = new List<Diagnostic>();
+        if (analyzerPaths is { Count: > 0 })
+        {
+            CompileProgress.Report("running source generators");
+            compilation = PhaseTimings.Measure("run source generators", () =>
+            {
+                var generators = SourceGenerators.Load(analyzerPaths, generatorDiagnostics);
+                return SourceGenerators.Run(compilation, generators, generatorOptions, generatorDiagnostics, generatedFilesDirectory);
+            });
+            if (generatorDiagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
+                return new AssemblyBuildResult(null, null, null, generatorDiagnostics);
+        }
 
         // The declaration-surface hash of every file, for the *next* build's cache. Computed from the
         // trees this build already parsed, so it costs one extra walk rather than a second parse.
@@ -115,7 +134,7 @@ public sealed class RoslynTranslator
             ? null
             : compilation.SyntaxTrees.Where(incremental.IsChanged).ToList();
 
-        var diagnostics = new List<Diagnostic>();
+        var diagnostics = new List<Diagnostic>(generatorDiagnostics);
 
         // One semantic-model cache for the whole build, shared by the unsupported-feature scan and
         // the JS emitter. A SemanticModel retains the bound form of each member it is asked about, so

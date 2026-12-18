@@ -236,6 +236,8 @@ internal static class ProjectBuild
         log.Info($"  references: {project.ReferencePaths.Count} assembly(ies) — {string.Join(", ", project.ReferencePaths.Select(Path.GetFileNameWithoutExtension))}");
         if (project.ReferencedProjectDlls.Count > 0)
             log.Info($"  projects:   {string.Join(", ", project.ReferencedProjectDlls.Select(Path.GetFileName))}");
+        if (project.AnalyzerPaths.Count > 0)
+            log.Info($"  analyzers:  {string.Join(", ", project.AnalyzerPaths.Select(Path.GetFileNameWithoutExtension))} (source generators run)");
         log.Info($"  defines:    {string.Join(";", project.DefineConstants)}");
         log.Info($"  config:     {configuration}");
         log.Info($"  lang:       {project.LanguageVersion}");
@@ -408,7 +410,10 @@ internal static class ProjectBuild
                 // JavaScript exists lets it run beside the method-body check instead of after it.
                 javaScriptReady: options.EmitPackage && tpscfg is not null
                     ? (js, _) => prestartedBundle = PrestartedMinification.Start(js, bundleFileName, project.MinifyLocalVariables)
-                    : null);
+                    : null,
+                analyzerPaths: project.AnalyzerPaths,
+                generatorOptions: GeneratorOptions(project, configuration),
+                generatedFilesDirectory: GeneratedFilesDirectory(project, configuration));
         }
         catch (Exception ex)
         {
@@ -625,6 +630,10 @@ internal static class ProjectBuild
         foreach (var reference in project.ReferencePaths.OrderBy(p => p, StringComparer.Ordinal))
             yield return "ref=" + BuildCache.ReferenceMetadataFingerprint(reference);
 
+        // Every source generator, by content: a new build of one changes the code it writes.
+        foreach (var analyzer in project.AnalyzerPaths)
+            yield return "analyzer=" + analyzer + "=" + BuildCache.FileContentFingerprint(analyzer);
+
         // The Transpose base assembly and the JS runtime it carries are injected by the translator, not
         // by the project, so they have to be fingerprinted explicitly.
         yield return "bcl=" + BuildCache.ReferenceFingerprint(TransposeAssemblies.TransposeDllPath);
@@ -635,6 +644,33 @@ internal static class ProjectBuild
             foreach (var file in tpscfg.Resources.SelectMany(g => g.Files).OrderBy(n => n, StringComparer.Ordinal))
                 yield return "res=" + file + "=" + BuildCache.FileContentFingerprint(Path.Combine(project.ProjectDir, file));
     }
+
+    /// <summary>
+    /// The <c>build_property.*</c> values a source generator can read, as MSBuild would expose them for
+    /// the properties tps knows. A generator that reads anything else finds it unset, as it would for a
+    /// property the project never declared.
+    /// </summary>
+    private static Dictionary<string, string> GeneratorOptions(ResolvedProject project, string configuration)
+    {
+        var doc = ProjectXml.TryLoad(project.CsprojPath);
+        return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["build_property.RootNamespace"] = doc?.Property("RootNamespace") ?? project.AssemblyName,
+            ["build_property.AssemblyName"] = project.AssemblyName,
+            ["build_property.ProjectDir"] = project.ProjectDir.TrimEnd('/', '\\') + Path.DirectorySeparatorChar,
+            ["build_property.MSBuildProjectFullPath"] = project.CsprojPath,
+            ["build_property.TargetFramework"] = project.TargetFramework,
+            ["build_property.Configuration"] = configuration,
+            // Lets a generator tell a Transpose build from an ordinary .NET one, and the editor (which
+            // runs it through MSBuild, where this is unset) from tps.
+            ["build_property.TransposeCompiler"] = "tps",
+        };
+    }
+
+    /// <summary>Where generated files are said to live (nothing is written there): an absolute path,
+    /// so a diagnostic in generated code is reported in MSBuild's canonical form.</summary>
+    private static string GeneratedFilesDirectory(ResolvedProject project, string configuration)
+        => Path.Combine(project.ProjectDir, "obj", configuration, "tps-generated");
 
     /// <summary>The chunk size distribution, so a `modules.minChunkSize` setting can be judged from
     /// the build's own output rather than by measuring the site afterwards.</summary>
@@ -902,6 +938,9 @@ internal static class ProjectBuild
                 chunkDirectory: "chunks/" + project.AssemblyName,
                 externalSkipClusterDeps: tpscfg is { OutputByModule: true } ? ModuleMap.ReadSkipClusterDeps(project.ReferencePaths) : null,
                 packageModules: true,
+                analyzerPaths: project.AnalyzerPaths,
+                generatorOptions: GeneratorOptions(project, configuration),
+                generatedFilesDirectory: GeneratedFilesDirectory(project, configuration),
                 minChunkBytes: MinChunkBytes(options, tpscfg),
                 maxChunkBytes: tpscfg?.ModuleMaxChunkBytes ?? Emitter.DefaultMaxChunkBytes,
                 chunkOracle: ChunkOracle.TryLoad(project.ProjectDir),

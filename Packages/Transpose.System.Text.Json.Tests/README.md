@@ -107,6 +107,16 @@ The last one exists so a store written by Json.NET's `TypeNameHandling` (which w
 `"Some.Type, Some.Assembly"` into `$type`) keeps deserializing against a hierarchy that declares the
 bare type name as its discriminator.
 
+## `State<T>` and `StateList<T>` members (Transpose.Signals)
+
+A member of type `State<T>` is read and written as its `T`, and a `StateList<T>` member as an array
+of `T`, so a class whose reactive members are `State`/`StateList` reads straight from a server
+response. As for any member, a public field is read only with `IncludeFields`. The `State` or `StateList` a member already holds is kept and given the new value (also
+when the member has no setter), so what is bound to it stays bound; a new one is created only where the member
+holds none. A `State<Card>` gets a new `Card`, never the old one filled in, so a reader of the member
+sees it reassigned. The types are matched by name: this package does not reference Transpose.Signals.
+Tested in `SignalsMemberTests`, translated only (there is no .NET counterpart).
+
 ## Declaring a hierarchy the attribute cannot reach
 
 `[JsonDerivedType]` has to name the derived types from the base type's own file, so the base must see

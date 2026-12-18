@@ -428,7 +428,7 @@ public sealed partial class Emitter
             // instance `: this()` would re-enter the subclass constructor forever. `this(...)`
             // always targets a sibling ctor of the SAME declaring type, so bind it there.
             _w.Write($"{TypeRef(thisCtor.ContainingType)}.{CtorName(thisCtor)}.call(this");
-            if (initializer.ArgumentList.Arguments.Count > 0) { _w.Write(", "); EmitArguments(initializer.ArgumentList, thisCtor); }
+            if (HasArgumentsToEmit(initializer.ArgumentList, thisCtor)) { _w.Write(", "); EmitArguments(initializer.ArgumentList, thisCtor); }
             _w.WriteLine(");");
             return;
         }
@@ -439,7 +439,7 @@ public sealed partial class Emitter
             && _model.GetSymbolInfo(initializer).Symbol is IMethodSymbol baseCtor)
         {
             _w.Write($"{TypeRef(baseCtor.ContainingType)}.{ExternalAwareCtorName(baseCtor)}.call(this");
-            if (initializer.ArgumentList.Arguments.Count > 0) { _w.Write(", "); EmitArguments(initializer.ArgumentList, baseCtor); }
+            if (HasArgumentsToEmit(initializer.ArgumentList, baseCtor)) { _w.Write(", "); EmitArguments(initializer.ArgumentList, baseCtor); }
             _w.WriteLine(");");
         }
         else
@@ -455,7 +455,7 @@ public sealed partial class Emitter
         if (primaryBase is not null && _model.GetSymbolInfo(primaryBase).Symbol is IMethodSymbol baseCtor)
         {
             _w.Write($"{TypeRef(baseCtor.ContainingType)}.{ExternalAwareCtorName(baseCtor)}.call(this");
-            if (primaryBase.ArgumentList.Arguments.Count > 0) { _w.Write(", "); EmitArguments(primaryBase.ArgumentList, baseCtor); }
+            if (HasArgumentsToEmit(primaryBase.ArgumentList, baseCtor)) { _w.Write(", "); EmitArguments(primaryBase.ArgumentList, baseCtor); }
             _w.WriteLine(");");
             return;
         }
@@ -892,7 +892,7 @@ public sealed partial class Emitter
                         && !IsExternProperty(p)
                         && !p.IsImplicitlyDeclared
                         && p.DeclaringSyntaxReferences.Length > 0
-                        && p.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is PropertyDeclarationSyntax)
+                        && BodyPart(p).DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is PropertyDeclarationSyntax)
             .ToList();
         // Indexers → get_Item/set_Item under methods handled separately (skip for now).
         if (props.Count == 0) return;
@@ -978,7 +978,7 @@ public sealed partial class Emitter
     internal static bool IsFieldBackedProperty(IPropertySymbol p)
     {
         if (p.IsStatic || p.IsIndexer || p.IsAbstract) return false;
-        if (p.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not PropertyDeclarationSyntax { AccessorList: { } accessors })
+        if (BodyPart(p).DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not PropertyDeclarationSyntax { AccessorList: { } accessors })
             return false;
         var anyAuto = accessors.Accessors.Any(a => a.Body is null && a.ExpressionBody is null);
         var anyBodied = accessors.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null);
@@ -996,6 +996,9 @@ public sealed partial class Emitter
 
     private void EmitAccessorBody(IMethodSymbol accessor, bool isGetter)
     {
+        // A partial property's bodies are on its implementing half (see BodyPart).
+        accessor = accessor.PartialImplementationPart ?? accessor;
+
         // [Script(...)] on the accessor (or its property) supplies a raw JS body.
         var accessorScript = TransposeNaming.GetScriptBody(accessor)
             ?? (accessor.AssociatedSymbol is { } assoc ? TransposeNaming.GetScriptBody(assoc) : null);

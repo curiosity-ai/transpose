@@ -153,6 +153,11 @@ internal sealed class BuildCache
                 ? (Verdict.UpToDate, new List<string>(), null)
                 : (Verdict.FullBuild, new List<string>(), "an output file was modified or deleted");
 
+        // A source generator reads the compilation, so a body edit can change what it writes, and its
+        // output has no file of its own to compare. Reuse stops at "nothing changed" (above).
+        if (_project.AnalyzerPaths.Count > 0)
+            return (Verdict.FullBuild, new List<string>(), "source generators run over this project");
+
         // The one question that separates a body-only edit from everything else. Only the changed files
         // need re-parsing to answer it, which is why this is cheap even on a large project.
         var previousDecl = _previous.Sources.ToDictionary(s => s.Path, s => s.Decl, StringComparer.OrdinalIgnoreCase);

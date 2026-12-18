@@ -589,6 +589,13 @@
                                 if (inSchema !== undefined) {
                                     var needSet = value === null || value === false || value === true || typeof value === "number" || typeof value === "string" || Transpose.isArray(null, f.rt); // an array is replaced, never filled in place
                                     var targetValue = Transpose.unbox(Transpose.Reflection.fieldAccess(f, target));
+
+                                    // A State/StateList the member holds is kept and given the new value.
+                                    var fieldSignal = Newtonsoft.Json.JsonConvert.signalKind(f.rt);
+                                    if (fieldSignal !== 0 && targetValue != null) {
+                                        Newtonsoft.Json.JsonConvert.deserializeSignal(fieldSignal, value, f.rt, settings, true, targetValue);
+                                        continue;
+                                    }
                                     var instance = Newtonsoft.Json.JsonConvert.DeserializeObject(value, f.rt, settings, true);
 
                                     var result = Newtonsoft.Json.JsonConvert.preProcess(cfg, target, targetValue, settings);
@@ -628,6 +635,13 @@
                                 if (inSchema !== undefined) {
                                     var needSet = value === null || value === false || value === true || typeof value === "number" || typeof value === "string" || Transpose.isArray(null, p.rt); // an array is replaced, never filled in place
                                     var targetValue = Transpose.unbox(Transpose.Reflection.midel(p.g, target)());
+
+                                    // A State/StateList the member holds is kept and given the new value.
+                                    var propertySignal = Newtonsoft.Json.JsonConvert.signalKind(p.rt);
+                                    if (propertySignal !== 0 && targetValue != null) {
+                                        Newtonsoft.Json.JsonConvert.deserializeSignal(propertySignal, value, p.rt, settings, true, targetValue);
+                                        continue;
+                                    }
                                     instance = Newtonsoft.Json.JsonConvert.DeserializeObject(value, p.rt, settings, true);
 
                                     var result = Newtonsoft.Json.JsonConvert.preProcess(cfg, target, targetValue, settings);
@@ -792,6 +806,13 @@
                     }
 
                     var objType = Transpose.getType(obj);
+
+                    // A State<T> is written as its value. (A StateList<T> is an IReadOnlyList<T>, so it is
+                    // already written as an array below.)
+                    if (Newtonsoft.Json.JsonConvert.signalKind(objType) === 1) {
+                        return Newtonsoft.Json.JsonConvert.SerializeObject(obj.Value, formatting, settings, returnRaw,
+                            Transpose.Reflection.getGenericArguments(objType)[0], dictKey);
+                    }
 
                     // The type the value is *declared* as (the member/element type), kept for the
                     // TypeNameHandling.Auto test below: possibleType is cleared a few lines down
@@ -1353,6 +1374,49 @@
                     return builder(raw);
                 },
 
+                // 1 for a Transpose.Signals State<T>, 2 for a StateList<T>, 0 for anything else. Matched by the
+                // type definition, so this package needs no reference to Transpose.Signals, and an app
+                // without it never matches.
+                signalKind: function (type) {
+                    var signals = Transpose.Signals;
+
+                    if (!signals || !type || !Transpose.Reflection.isGenericType(type)) {
+                        return 0;
+                    }
+
+                    var def = Transpose.Reflection.getGenericTypeDefinition(type);
+
+                    return def === signals.State$1 ? 1 : def === signals.StateList$1 ? 2 : 0;
+                },
+
+                // A State<T> member is read as its T and a StateList<T> member as an array of T. The State or
+                // StateList the member already holds is kept and given the new value, so what is bound to it
+                // stays bound; one is created only where the member holds none.
+                deserializeSignal: function (kind, raw, type, settings, field, instance) {
+                    var itemType = Transpose.Reflection.getGenericArguments(type)[0] || System.Object;
+
+                    if (kind === 1) {
+                        var value = raw == null && field ? Transpose.getDefaultValue(itemType) : Newtonsoft.Json.JsonConvert.DeserializeObject(raw, itemType, settings, field);
+
+                        if (instance != null) {
+                            instance.Value = value;
+                            return instance;
+                        }
+
+                        return new type(value);
+                    }
+
+                    var items = raw == null && field ? null : Newtonsoft.Json.JsonConvert.DeserializeObject(raw, System.Collections.Generic.List$1(itemType), settings, field);
+                    var array = items == null ? [] : items.ToArray();
+
+                    if (instance != null) {
+                        instance.ReplaceAll(array);
+                        return instance;
+                    }
+
+                    return new type(array);
+                },
+
                 needReuse: function (objectCreationHandling, value, type, isDefCtor) {
                     // An array cannot grow, so Json.NET never fills the one a member already holds (an initializer,
                     // or one the constructor set): it builds a new one and assigns it, whatever the handling.
@@ -1419,6 +1483,11 @@
 
                 DeserializeObject: function (raw, type, settings, field, instance, i_names) {
                     settings = settings || {};
+
+                    var signalKind = Newtonsoft.Json.JsonConvert.signalKind(type);
+                    if (signalKind !== 0) {
+                        return Newtonsoft.Json.JsonConvert.deserializeSignal(signalKind, raw, type, settings, field, instance);
+                    }
                     if (type.$kind === "interface") {
                         if (System.Collections.IDictionary === type) {
                             type = System.Collections.Generic.Dictionary$2(System.Object, System.Object);

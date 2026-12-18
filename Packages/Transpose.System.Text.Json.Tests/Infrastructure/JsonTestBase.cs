@@ -138,6 +138,24 @@ public abstract class JsonTestBase
     /// output verbatim. For documented divergences — pass <paramref name="nativePrints"/> to record
     /// what the real System.Text.Json prints instead (it is asserted too, so the note cannot rot).
     /// </summary>
+    /// <summary>
+    /// Runs <paramref name="csharpCode"/> as translated JavaScript with <c>Transpose.Signals</c> loaded and
+    /// asserts its output. There is no native oracle: <c>State&lt;T&gt;</c> exists only in Transpose.
+    /// </summary>
+    protected async Task RunJsWithSignals(string csharpCode, string expected)
+    {
+        var jsOutput = TestOutput.CanonicalizeJson(await TranslatedJsonRunner.RunAsync(csharpCode, withSignals: true));
+        expected = TestOutput.CanonicalizeJson(TestOutput.Normalize(expected));
+
+        if (!string.Equals(expected, jsOutput, StringComparison.Ordinal))
+        {
+            Assert.Fail(
+                "Translated JavaScript output changed.\n" +
+                $"\n--- expected ---\n{expected}\n" +
+                $"\n--- actual ---\n{jsOutput}\n");
+        }
+    }
+
     protected async Task RunJs(string csharpCode, string expected, string? nativePrints = null)
     {
         var jsOutput = await TranslatedJsonRunner.RunAsync(csharpCode);
