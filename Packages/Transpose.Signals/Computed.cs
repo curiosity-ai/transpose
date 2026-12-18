@@ -49,8 +49,8 @@ namespace Transpose.Signals
 
         /// <summary>
         /// A computed that belongs to no owner. It is never disposed by a scope; it releases its sources
-        /// whenever nothing observes it, so it does not leak. This is what a generated <c>[Memo]</c>
-        /// property uses, since the property can first be read from anywhere.
+        /// whenever nothing observes it, so it does not leak. Use it for a computed that can first be read
+        /// from anywhere, such as one held by a long-lived object (<see cref="Selector{TKey}"/> does).
         /// </summary>
         public static Computed<T> Detached(Func<T> fn, IEqualityComparer<T> comparer = null, string name = null,
             [CallerArgumentExpression("fn")] string expression = null)

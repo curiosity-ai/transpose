@@ -51,36 +51,32 @@ Rules:
 - **An unobserved computed holds nothing.** It unsubscribes from its sources when its last observer
   goes away, and checks versions on the next read instead.
 
-## Generated properties
+## Reactive objects
 
-The package carries a source generator. `tps` (and the IDE) run it for any project that references
-the package.
+There is no generator and no attribute. A class says which members are reactive by their type: a
+`State<T>` or a `StateList<T>` member is reactive, every other member is a plain value.
 
 ```csharp
-public partial class Cart
+class Board
 {
-    [Signal] public partial int Count { get; set; }
-    [Signal] public partial decimal Price { get; private set; }
-
-    [Memo] public partial decimal Total { get; }          // calls ComputeTotal()
-    private decimal ComputeTotal() => Count * Price;
+    public int           Id;                    // plain: nothing depends on it
+    public State<Card>   Current = new(null);
+}
+class Card
+{
+    public State<string> Title = new("");
 }
 
-[Store]                                                    // every partial get/set property is a [Signal]
-public partial class Settings
-{
-    public partial string Theme { get; set; }
-}
+new Watch(() => Console.WriteLine(board.Current.Value.Title.Value));
 ```
 
-Each `[Signal]` property also gets `{Name}State` (the `State<T>`), each `[Memo]` property gets
-`{Name}Computed`. Nodes are named `Type.Property` for diagnostics. A hand-made node is named after its
-call site: `State<T>` after the member and line, `Computed<T>` and `Watch` after the text of their lambda.
-
-Errors: `TPSSIG001` (not a partial declaration), `TPSSIG002` (`[Memo]` with a setter), `TPSSIG003`
-(not in a class), `TPSSIG004` (`[Signal]` without a setter).
+The watch depends on `Current` and on the `Title` of the card it holds. A new title reruns it, and so
+does a new card, even when the old card's `Title` did not change; from then on it depends on the new
+card's `Title`. Read through the chain inside the function: a binding handed `card.Title` itself stays
+on that card.
 
 ## Requirements
 
-A `tps` with source-generator support. An older compiler compiles the runtime types but does not run
-the generator, so `[Signal]`/`[Memo]`/`[Store]` properties stay unimplemented.
+A `tps` that passes caller-information arguments. Nodes are named after their call site (`State<T>`
+after the member and line, `Computed<T>` and `Watch` after the text of their lambda); an older compiler
+leaves those names empty.

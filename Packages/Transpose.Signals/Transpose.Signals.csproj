@@ -12,21 +12,6 @@
     <PackageReference Include="Transpose.BCL" Version="26.9.5840" />
   </ItemGroup>
 
-  <!-- The source generator ([Signal], [Memo], [Store]) is an ordinary .NET project, built by dotnet
-       before this one and packed into analyzers/dotnet/cs, where tps and the IDE both pick it up.
-       Not a ProjectReference: a tps older than generator support would try to compile its sources as
-       Transpose code. -->
-  <PropertyGroup>
-    <SignalsGeneratorProject>$(MSBuildThisFileDirectory)..\Transpose.Signals.Generators\Transpose.Signals.Generators.csproj</SignalsGeneratorProject>
-    <SignalsGeneratorDll>$(MSBuildThisFileDirectory)..\Transpose.Signals.Generators\bin\$(Configuration)\netstandard2.0\Transpose.Signals.Generators.dll</SignalsGeneratorDll>
-  </PropertyGroup>
-  <Target Name="BuildSignalsGenerator" BeforeTargets="Build">
-    <Exec Command="dotnet build &quot;$(SignalsGeneratorProject)&quot; -c $(Configuration) -v q" />
-  </Target>
-  <ItemGroup>
-    <None Include="$(SignalsGeneratorDll)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
-  </ItemGroup>
-
   <ItemGroup>
     <None Include="..\..\logo\transpose.png" Link="transpose.png" Pack="true" PackagePath="\" />
     <None Include="README.md" Pack="true" PackagePath="\" />

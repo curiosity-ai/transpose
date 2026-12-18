@@ -129,12 +129,9 @@ Packages/                      # Additional binding libraries (all [assembly: Ex
 │                              #   response's headers never populated), and the suite also records the
 │                              #   eight bugs it turned up and now guards the fixes for
 ├── Transpose.Signals/          #   package Transpose.Signals — fine-grained reactive state (State, Computed,
-│                              #   Watch, Scope, AsyncState, StateList, MapKeyed); real C#, no DOM. Packs
-│                              #   the generator below into analyzers/dotnet/cs (see its README)
-├── Transpose.Signals.Generators/ # the [Signal]/[Memo]/[Store] source generator (plain netstandard2.0
-│                              #   Roslyn component, built by dotnet before the package)
-├── Transpose.Signals.Tests/   #   MSTest suite: compiles the package in-process, runs snippets on Node,
-│                              #   loads the generator as an analyzer for the generated-property tests
+│                              #   Watch, Scope, AsyncState, StateList, MapKeyed); real C#, no DOM, no
+│                              #   generator: a member is reactive when its type is State<T>/StateList<T>
+├── Transpose.Signals.Tests/   #   MSTest suite: compiles the package in-process, runs snippets on Node
 └── Transpose.Placeholders/    #   placeholder attributes (package Transpose.Placeholders)
 
 benchmarks/tesserae/           # git submodule: the benchmark corpus (see Performance below)

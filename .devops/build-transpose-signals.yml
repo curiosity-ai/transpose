@@ -14,7 +14,6 @@ trigger:
   paths:
     include:
     - Packages/Transpose.Signals/*
-    - Packages/Transpose.Signals.Generators/*
     - Packages/Transpose.Signals.Tests/*
     - .devops/build-transpose-signals.yml
 
@@ -69,8 +68,7 @@ steps:
     arguments: '-c $(buildConfiguration) /p:Version=$(targetVersion)'
 
 # TESTS DISABLED ON CI DUE TO RESOURCE LIMITATION
-# Compiles the package in-process and runs each snippet as translated JavaScript on Node, with the
-# source generator loaded as an analyzer for the [Signal]/[Memo]/[Store] tests.
+# Compiles the package in-process and runs each snippet as translated JavaScript on Node.
 # - task: DotNetCoreCLI@2
 #   displayName: 'test'
 #   inputs:

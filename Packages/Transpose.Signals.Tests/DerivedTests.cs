@@ -141,4 +141,44 @@ public class DerivedTests : SignalsTestBase
             disposed 3
             """);
     }
+
+    [TestMethod]
+    public async Task AReactiveObjectIsFollowedThroughItsStateMembers()
+    {
+        // A member is reactive by its type. Reading through the chain depends on the holder and on the
+        // member of the object it holds now; a plain field is never a dependency.
+        await Run(Program("""
+            var first = new Card { Id = 1 };
+            first.Title.Value = "milk";
+            var second = new Card { Id = 2 };
+            second.Title.Value = "milk";
+            var board = new Board();
+            board.Current.Value = first;
+            var seen = new List<string>();
+            new Watch(() => seen.Add(board.Current.Value.Id + ":" + board.Current.Value.Title.Value));
+            first.Title.Value = "bread";      // reruns
+            await Tick();
+            board.Current.Value = second;     // reruns, although no Title changed
+            await Tick();
+            first.Title.Value = "eggs";       // the old card: no rerun
+            await Tick();
+            second.Title.Value = "tea";       // the new card: reruns
+            await Tick();
+            board.Current.Value.Id = 9;       // a plain field: no rerun
+            await Tick();
+            Console.WriteLine(string.Join("|", seen));
+            """, """
+            public class Card
+            {
+                public int Id;
+                public State<string> Title = new State<string>("");
+            }
+            public class Board
+            {
+                public State<Card> Current = new State<Card>(null);
+            }
+            """), """
+            1:milk|1:bread|2:milk|2:tea
+            """);
+    }
 }

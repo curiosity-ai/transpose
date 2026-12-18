@@ -22,10 +22,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Transpose\Transpose.Translator\Transpose.Translator.csproj" />
-    <!-- Built so the suite can hand its DLL to the translator as an analyzer, the way tps loads it
-         out of the package. Not referenced as an assembly. -->
-    <ProjectReference Include="..\Transpose.Signals.Generators\Transpose.Signals.Generators.csproj"
-                      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
