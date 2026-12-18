@@ -27,6 +27,7 @@ last.Value  = "King";
 | `Scope` | A lifetime. Everything created inside `scope.Run(...)` is disposed with it. Catches errors (`OnError`) and counts first loads (`TrackPending`). |
 | `AsyncState<T>` | A value loaded by a `Task`. Reloads when what the loader read changes, keeps the last value while it reloads, cancels stale loads. `.IsLoading`, `.Error`, `.Value`. |
 | `StateList<T>` | A list whose reads are tracked. One notification per change. |
+| `Selector<TKey>` | `IsSelected(key)` depends on that key only, so a change of selection reruns two rows, not all of them. |
 | `Signals.MapKeyed` | Maps a list by key. An item's output and its scope live as long as its key. |
 | `IReadable<T>` | What `State<T>`, `Computed<T>` and `AsyncState<T>` have in common (`.Value`, `.Peek()`), for a library that takes any of them. |
 
