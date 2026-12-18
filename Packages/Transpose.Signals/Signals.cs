@@ -116,6 +116,77 @@ namespace Transpose.Signals
             }, SequenceComparer<TOut>.Instance, name);
         }
 
+        /// <summary>
+        /// Maps a reactive list to outputs by position, like SolidJS's <c>mapArray</c> with <c>Index</c>.
+        /// <paramref name="map"/> runs once per position, in a <see cref="Scope"/> of its own, and gets the
+        /// item at that position as a reactive value: when the item at a position changes, that value
+        /// changes and the output stays. Positions past the end of a shorter list are disposed.
+        ///
+        /// <para>
+        /// Use it where items have no identity of their own (strings, numbers, values that are replaced
+        /// rather than edited) and the output is costly to build: a list of text inputs keeps its inputs,
+        /// and their focus, when a value changes. Where items have keys, <see cref="MapKeyed"/> keeps each
+        /// output with its item instead.
+        /// </para>
+        /// <para>The result is a computed list that changes only when the length changes.</para>
+        /// </summary>
+        public static Computed<IReadOnlyList<TOut>> MapIndexed<T, TOut>(Func<IReadOnlyList<T>> items,
+            Func<IReadable<T>, int, TOut> map, IEqualityComparer<T> comparer = null, string name = null)
+        {
+            if (items == null) throw new ArgumentNullException(nameof(items));
+            if (map == null) throw new ArgumentNullException(nameof(map));
+
+            var slots = new List<IndexedItem<T, TOut>>();
+            var owner = Runtime.CurrentOwner;
+            if (owner != null)
+            {
+                owner.AddCleanup(() =>
+                {
+                    foreach (var slot in slots) slot.Scope.Dispose();
+                    slots.Clear();
+                });
+            }
+
+            return new Computed<IReadOnlyList<TOut>>(() =>
+            {
+                var list = new List<T>(items());
+                return Untrack(() =>
+                {
+                    var common = Math.Min(list.Count, slots.Count);
+                    for (var i = 0; i < common; i++) slots[i].Item.Value = list[i];
+                    for (var i = slots.Count - 1; i >= list.Count; i--)
+                    {
+                        slots[i].Scope.Dispose();
+                        slots.RemoveAt(i);
+                    }
+                    for (var i = slots.Count; i < list.Count; i++)
+                    {
+                        var index = i;
+                        var scope = Scope.Root(name != null ? name + "[" + i + "]" : null);
+                        var item = new State<T>(list[i], comparer, name: (name ?? "MapIndexed") + "[" + i + "]");
+                        slots.Add(new IndexedItem<T, TOut>(item, scope.Run(() => map(item, index)), scope));
+                    }
+                    var outputs = new List<TOut>(slots.Count);
+                    foreach (var slot in slots) outputs.Add(slot.Output);
+                    return (IReadOnlyList<TOut>)outputs;
+                });
+            }, SequenceComparer<TOut>.Instance, name);
+        }
+
+        private sealed class IndexedItem<T, TOut>
+        {
+            public readonly State<T> Item;
+            public readonly TOut Output;
+            public readonly Scope Scope;
+
+            public IndexedItem(State<T> item, TOut output, Scope scope)
+            {
+                Item = item;
+                Output = output;
+                Scope = scope;
+            }
+        }
+
         private sealed class MappedItem<T, TOut>
         {
             public readonly T Item;
