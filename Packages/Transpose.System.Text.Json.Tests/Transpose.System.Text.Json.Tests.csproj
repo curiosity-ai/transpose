@@ -34,6 +34,7 @@
   <ItemGroup>
     <!-- Shared with the translator test suite so both resolve Node the same way. -->
     <Compile Include="..\..\Transpose\Transpose.Translator.Tests\Infrastructure\NodeJsRunner.cs" Link="Infrastructure\NodeJsRunner.cs" />
+    <Compile Include="..\Transpose.Newtonsoft.Json.Tests\Infrastructure\SignalsPackage.cs" Link="Infrastructure\SignalsPackage.cs" />
   </ItemGroup>
 
 </Project>

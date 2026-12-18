@@ -68,6 +68,16 @@ Each is asserted by the test named beside it, so this list stays true.
 | `Nullable<TEnum>` | prints the member name | prints the number (comparisons are fine) | `NullableEnumPrintsItsNumberInsteadOfItsName` |
 | unknown enum name | `JsonSerializationException` | `ArgumentException` | `UnknownEnumNameThrowsArgumentExceptionNotJsonException` |
 
+## `State<T>` and `StateList<T>` members (Transpose.Signals)
+
+A member of type `State<T>` is read and written as its `T`, and a `StateList<T>` member as an array
+of `T`, so a class whose reactive members are `State`/`StateList` reads straight from a server
+response. The `State` or `StateList` a member already holds is kept and given the new value (also
+by `PopulateObject`), so what is bound to it stays bound; a new one is created only where the member
+holds none. A `State<Card>` gets a new `Card`, never the old one filled in, so a reader of the member
+sees it reassigned. The types are matched by name: this package does not reference Transpose.Signals.
+Tested in `SignalsMemberTests`, translated only (there is no .NET counterpart).
+
 ## No `eval`
 
 `JSON.parse` accepts only strict JSON, so a payload using Json.NET's lenient syntax falls back to the

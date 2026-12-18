@@ -75,6 +75,10 @@ does a new card, even when the old card's `Title` did not change; from then on i
 card's `Title`. Read through the chain inside the function: a binding handed `card.Title` itself stays
 on that card.
 
+`Transpose.Newtonsoft.Json` and `Transpose.System.Text.Json` read a `State<T>` member from a plain
+`T` and a `StateList<T>` member from an array, and write them the same way, so such a class reads
+straight from a server response. A `State` a member already holds is kept and given the new value.
+
 ## Requirements
 
 A `tps` that passes caller-information arguments. Nodes are named after their call site (`State<T>`

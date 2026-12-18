@@ -907,6 +907,13 @@
                     var runtimeType = Transpose.getType(value),
                         type        = declaredType || runtimeType;
 
+                    // A State<T> is written as its value. (A StateList<T> is an IReadOnlyList<T>, so it is
+                    // already written as an array.)
+                    if (System.Text.Json.JsonSerializer.signalKind(runtimeType) === 1) {
+                        return System.Text.Json.JsonSerializer.Serialize(value.Value, o, true,
+                            Transpose.Reflection.getGenericArguments(runtimeType)[0], depth);
+                    }
+
                     if (type && type.$nullable) {
                         type = type.$nullableType;
                     }
@@ -1153,6 +1160,11 @@
                         System.Text.Json.JsonSerializer.fail("The maximum configured depth of " + o.maxDepth + " has been exceeded.");
                     }
 
+                    var signalKind = System.Text.Json.JsonSerializer.signalKind(type);
+                    if (signalKind !== 0) {
+                        return System.Text.Json.JsonSerializer.readSignal(signalKind, raw, type, o, instance, depth);
+                    }
+
                     if (type.$kind === "interface") {
                         type = System.Text.Json.JsonSerializer.concreteCollectionType(type);
                     }
@@ -1198,6 +1210,49 @@
                     }
 
                     return System.Text.Json.JsonSerializer.readObjectInto(raw, type, o, instance, depth);
+                },
+
+                // 1 for a Transpose.Signals State<T>, 2 for a StateList<T>, 0 for anything else. Matched by the
+                // type definition, so this package needs no reference to Transpose.Signals, and an app
+                // without it never matches.
+                signalKind: function (type) {
+                    var signals = Transpose.Signals;
+
+                    if (!signals || !type || !Transpose.Reflection.isGenericType(type)) {
+                        return 0;
+                    }
+
+                    var def = Transpose.Reflection.getGenericTypeDefinition(type);
+
+                    return def === signals.State$1 ? 1 : def === signals.StateList$1 ? 2 : 0;
+                },
+
+                // A State<T> is read as its T and a StateList<T> as an array of T. A State or StateList passed
+                // in (the one a member holds) is kept and given the new value, so what is bound to it stays
+                // bound; one is created only where there is none.
+                readSignal: function (kind, raw, type, o, instance, depth) {
+                    var itemType = Transpose.Reflection.getGenericArguments(type)[0] || System.Object;
+
+                    if (kind === 1) {
+                        var value = System.Text.Json.JsonSerializer.read(raw, itemType, o, null, depth + 1);
+
+                        if (instance != null) {
+                            instance.Value = value;
+                            return instance;
+                        }
+
+                        return new type(value);
+                    }
+
+                    var items = raw == null ? null : System.Text.Json.JsonSerializer.read(raw, System.Collections.Generic.List$1(itemType), o, null, depth + 1),
+                        array = items == null ? [] : items.ToArray();
+
+                    if (instance != null) {
+                        instance.ReplaceAll(array);
+                        return instance;
+                    }
+
+                    return new type(array);
                 },
 
                 concreteCollectionType: function (type) {
@@ -1509,13 +1564,25 @@
                     for (i = 0; i < members.length; i++) {
                         var cfg = members[i];
 
-                        if ((!cfg.canWrite && handling[i] !== 1) || built.consumed.indexOf(cfg.name) >= 0) continue;
+                        if ((!cfg.canWrite && handling[i] !== 1 && System.Text.Json.JsonSerializer.signalKind(cfg.member.rt) === 0) || built.consumed.indexOf(cfg.name) >= 0) continue;
 
                         var hit = System.Text.Json.JsonSerializer.lookup(raw, cfg.name, o);
 
                         if (!hit.found) continue;
 
                         var memberOptions = System.Text.Json.JsonSerializer.forMember(o, cfg);
+
+                        // A State/StateList the member holds is kept and given the new value, whether or not
+                        // the member has a setter.
+                        var memberSignal = System.Text.Json.JsonSerializer.signalKind(cfg.member.rt);
+                        if (memberSignal !== 0) {
+                            var held = System.Text.Json.JsonSerializer.getMemberValue(cfg, target);
+
+                            if (held != null) {
+                                System.Text.Json.JsonSerializer.readSignal(memberSignal, hit.value, cfg.member.rt, memberOptions, held, depth);
+                                continue;
+                            }
+                        }
 
                         if (handling[i] === 1) {
                             if (hit.value === null && !cfg.canWrite) {
