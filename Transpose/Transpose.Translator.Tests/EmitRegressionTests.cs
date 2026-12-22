@@ -72,6 +72,64 @@ public class Program
 }");
         }
 
+        // ---- one untyped argument to a params array of delegates ---------------
+
+        // Roslyn's ArgumentKind (ParamArray vs Explicit) decides the form, not the argument's type: a
+        // lambda or a method group has no type, and was passed through as if it were the array. The
+        // callee's foreach then ran over a function and did nothing. `null` stays the normal form (a
+        // null array), as in C#.
+        [TestMethod]
+        public async Task SingleUntypedArgumentToParamsDelegateArrayIsWrapped()
+        {
+            await RunTest(@"
+using System;
+public class W
+{
+    public string Log;
+    public W(string t, Action<int> h, params Func<int>[] elements)
+    {
+        if (elements == null) { Log = t + "":null""; return; }
+        Log = t + "":"" + elements.Length;
+        foreach (var e in elements) Log += "","" + e();
+    }
+}
+public class B { public int N; public B(params Func<int>[] fs) { N = fs == null ? -1 : fs.Length; } }
+public class C : B { public C() : base(() => 1) { } }
+public delegate int PD(params Func<int>[] fs);
+public static class X { public static int Ext(this string s, params Func<int>[] fs) => fs == null ? -1 : fs.Length; }
+public class Program
+{
+    int _x = 3;
+    static int Seven() => 7;
+    static string M(params Func<int>[] fs) => fs == null ? ""null"" : fs.Length + "":"" + fs[0]();
+    void Run()
+    {
+        Action<int> h = _ => { };
+        Func<int> v = () => 5;
+        Console.WriteLine(new W(""lambda"", h, () => _x).Log);
+        Console.WriteLine(new W(""group"", h, Seven).Log);
+        Console.WriteLine(new W(""var"", h, v).Log);
+        Console.WriteLine(new W(""null"", h, null).Log);
+        Console.WriteLine(new W(""two"", h, () => 1, () => 2).Log);
+        Console.WriteLine(new W(""array"", h, new Func<int>[] { () => 8 }).Log);
+        Console.WriteLine(new W(""none"", h).Log);
+        Console.WriteLine(M(() => 4));
+        Console.WriteLine(M(Seven));
+        Console.WriteLine(M(v));
+        Console.WriteLine(M(null));
+        Console.WriteLine(M(fs: () => 4));
+        Console.WriteLine(M(fs: null));
+        Console.WriteLine(new C().N);
+        Console.WriteLine(""a"".Ext(() => 1));
+        PD d = fs => fs == null ? -1 : fs.Length;
+        Console.WriteLine(d(() => 1));
+        B b = new(() => 2);
+        Console.WriteLine(b.N);
+    }
+    public static void Main() => new Program().Run();
+}");
+        }
+
         // ---- await inside an out/ref call --------------------------------------
 
         [TestMethod]

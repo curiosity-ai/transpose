@@ -460,8 +460,41 @@ public sealed partial class Emitter
         if (args.Any(a => a.NameColon is not null)) return false;
 
         var pi = method.Parameters.Length - 1;
-        var soleArgType = _model.GetTypeInfo(args[pi].Expression).Type;
-        return soleArgType is not null && _compilation.ClassifyConversion(soleArgType, method.Parameters[pi].Type).Exists;
+        return SoleParamsArgIsCollection(argList.Parent, args[pi].Expression, method.Parameters[pi].Type);
+    }
+
+    /// <summary>
+    /// True when the ONE argument supplied to a <c>params</c> parameter is the array/collection itself
+    /// (C#'s normal form), false when it is the only element of it (the expanded form). Roslyn has
+    /// already decided this: the argument's <see cref="Microsoft.CodeAnalysis.Operations.ArgumentKind"/>
+    /// is <c>ParamArray</c>/<c>ParamCollection</c> for the expanded form and <c>Explicit</c> otherwise.
+    /// Deciding it from the argument's type instead got the untyped arguments wrong: a lambda or a
+    /// method group has no type, so it was passed through as if it were the array
+    /// (<c>new W(() =&gt; x)</c> on <c>params Func&lt;T&gt;[]</c> emitted the bare function, and a
+    /// <c>foreach</c> over it ran zero times). The type test remains only as the fallback for a call
+    /// Roslyn has no operation for.
+    /// </summary>
+    private bool SoleParamsArgIsCollection(SyntaxNode? call, ExpressionSyntax arg, ITypeSymbol paramsType)
+    {
+        var arguments = call is null ? default : _model.GetOperation(call) switch
+        {
+            Microsoft.CodeAnalysis.Operations.IInvocationOperation i => i.Arguments,
+            Microsoft.CodeAnalysis.Operations.IObjectCreationOperation o => o.Arguments,
+            Microsoft.CodeAnalysis.Operations.IPropertyReferenceOperation p => p.Arguments,
+            _ => default,
+        };
+        if (!arguments.IsDefault)
+        {
+            foreach (var a in arguments)
+            {
+                if (a.Parameter is not { IsParams: true }) continue;
+                return a.ArgumentKind is not (Microsoft.CodeAnalysis.Operations.ArgumentKind.ParamArray
+                    or Microsoft.CodeAnalysis.Operations.ArgumentKind.ParamCollection);
+            }
+        }
+
+        var argType = _model.GetTypeInfo(arg).Type;
+        return argType is null || _compilation.ClassifyConversion(argType, paramsType).Exists;
     }
 
     private (Dictionary<string, string> byName, List<string> byPos) CaptureArguments(ArgumentListSyntax argList, IMethodSymbol method)
@@ -499,10 +532,9 @@ public sealed partial class Emitter
                 // (which made Activator.CreateInstance(type, new object[]{…}) pick the wrong ctor),
                 // and a bare {args} still spreads to individual call arguments.
                 var trailingCount = byPos.Count - pi;
-                var soleArgType = trailingCount == 1 && pi < args.Count
-                    ? _model.GetTypeInfo(args[pi].Expression).Type : null;
-                byName[p.Name] = trailingCount == 1 && soleArgType is not null
-                    && _compilation.ClassifyConversion(soleArgType, p.Type).Exists
+                byName[p.Name] = trailingCount == 1 && pi < args.Count
+                    && _model.GetTypeInfo(args[pi].Expression).Type is not null
+                    && SoleParamsArgIsCollection(argList.Parent, args[pi].Expression, p.Type)
                         ? "..." + byPos[pi]
                         // Otherwise resolve as the SPREAD (comma-joined) form — {args} in
                         // "System.String.format({format}, {args})" → format(fmt, a, b); a template that
@@ -1038,7 +1070,7 @@ public sealed partial class Emitter
                     // receives a bare element and a later `foreach` over it throws "Cannot create
                     // Enumerator". (The multi-element / no-named-args case is handled by the params
                     // branch below, which this early-returning named path would otherwise skip.)
-                    EmitParamsSlot(method.Parameters[i].Type, ordered[i]!, foreignCallee);
+                    EmitParamsSlot(argList.Parent, method.Parameters[i].Type, ordered[i]!, foreignCallee);
                 }
                 else
                 {
@@ -1112,9 +1144,7 @@ public sealed partial class Emitter
             // collection. The test must be against the ARRAY type, not the element type: an object[]
             // IS convertible to the element `object`, so an element-type test double-wrapped it into
             // [object[]] (Length 1 instead of the array's real length).
-            var soleArgType = trailing.Count == 1 ? _model.GetTypeInfo(trailing[0].Expression).Type : null;
-            if (trailing.Count == 1
-                && (soleArgType is null || _compilation.ClassifyConversion(soleArgType, paramsType).Exists))
+            if (trailing.Count == 1 && SoleParamsArgIsCollection(argList.Parent, trailing[0].Expression, paramsType))
             {
                 EmitExpressionConverted(trailing[0].Expression, paramsType, foreignCallee);
             }
@@ -1161,14 +1191,12 @@ public sealed partial class Emitter
     /// <summary>Emits a SINGLE argument supplied to a <c>params</c> parameter: the array/collection
     /// itself is passed through, but a lone element (convertible to the element type) is wrapped into
     /// the params array. Shared by the named-argument path and mirrors the positional params branch.</summary>
-    private void EmitParamsSlot(ITypeSymbol paramsType, ExpressionSyntax arg, bool foreignCallee = false)
+    private void EmitParamsSlot(SyntaxNode? call, ITypeSymbol paramsType, ExpressionSyntax arg, bool foreignCallee = false)
     {
         var paramsElem = ParamsElementType(paramsType);
-        var argType = _model.GetTypeInfo(arg).Type;
-        // Pass through when the argument IS the params array (convertible to the array type); wrap a
-        // lone element otherwise. Testing the element type wrapped an object[] into [object[]], since
-        // object[] → object exists.
-        if (argType is null || _compilation.ClassifyConversion(argType, paramsType).Exists)
+        // Pass through when the argument IS the params array (C#'s normal form); wrap a lone element
+        // (the expanded form) otherwise. Roslyn decides which, see SoleParamsArgIsCollection.
+        if (SoleParamsArgIsCollection(call, arg, paramsType))
         {
             EmitExpressionConverted(arg, paramsType, foreignCallee);   // already the collection
         }
