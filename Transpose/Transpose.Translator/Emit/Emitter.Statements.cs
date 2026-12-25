@@ -139,6 +139,11 @@ public sealed partial class Emitter
     /// </summary>
     private void PredeclareInlineVars(SyntaxNode scope)
     {
+        // A lambda / local function declares its own inline variables when its body is emitted. The
+        // collector only stops at one it meets as a CHILD, so an expression body that IS a lambda
+        // (`() => () => … out var v …`) would otherwise share one `v` between all inner calls.
+        if (scope is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax) return;
+
         // A local declaration's own initializer may contain out-vars, but its declared
         // variables are emitted normally; only collect designation-introduced names.
         var names = new List<string>();
@@ -156,6 +161,27 @@ public sealed partial class Emitter
             if (blockScope is not null && !blockScope.Add(jsName)) continue; // already declared in this block
             _w.WriteLine($"{LocalDeclKeyword(scope, jsName)} {jsName};");
         }
+    }
+
+    /// <summary>
+    /// Emits the expression body of a lambda or local function, preceded by the declarations of the
+    /// inline variables it introduces (e.g. <c>k =&gt; dict.TryGetValue(k, out var v) ? v : null</c>).
+    /// The body is a JS function of its own, so it gets its own declared-name set: tracked against the
+    /// enclosing block, a name a sibling body already used was left undeclared (ReferenceError).
+    /// </summary>
+    private void EmitFunctionExpressionBody(ExpressionSyntax body, bool returnsVoid)
+    {
+        _predeclaredInScope.Push(new HashSet<string>());
+        try
+        {
+            PredeclareInlineVars(body);
+            // A void body is a statement, as for an expression-bodied void member (EmitMethodBody):
+            // `return <body>;` would put a multi-statement Script.Write template after the `return`,
+            // leaving all but its first statement unreachable.
+            if (returnsVoid) EmitExpressionStatement(body);
+            else { _w.Write("return "); EmitExpression(body); _w.WriteLine(";"); }
+        }
+        finally { _predeclaredInScope.Pop(); }
     }
 
     private void CollectInlineDesignations(SyntaxNode node, bool isRoot, List<string> names)
@@ -987,13 +1013,7 @@ public sealed partial class Emitter
                     }
                     else if (localFn.ExpressionBody is not null)
                     {
-                        // Hoist out-var / is-pattern variables the expression introduces (e.g.
-                        // `string F() => dict.TryGetValue(k, out var v) ? v : null`) so their
-                        // write-backs and later reads resolve — an expression body has no statement
-                        // to predeclare them otherwise (matches EmitMethodBody / EmitAccessorBody).
-                        PredeclareInlineVars(localFn.ExpressionBody.Expression);
-                        if (symbol?.ReturnsVoid == true) EmitExpressionStatement(localFn.ExpressionBody.Expression);
-                        else { _w.Write("return "); EmitExpression(localFn.ExpressionBody.Expression); _w.WriteLine(";"); }
+                        EmitFunctionExpressionBody(localFn.ExpressionBody.Expression, symbol?.ReturnsVoid == true);
                     }
                 }, asyncVoid: isAsync && symbol?.ReturnsVoid == true);
             }

@@ -4141,14 +4141,7 @@ public sealed partial class Emitter
                 }
                 else if (body is ExpressionSyntax exprBody)
                 {
-                    // Hoist out-var / is-pattern variables the body introduces (e.g.
-                    // `p => dict.TryGetValue(p, out var i) ? i : 0`) before returning it.
-                    PredeclareInlineVars(exprBody);
-                    // A void lambda's body is a statement, as for an expression-bodied void member
-                    // (EmitMethodBody): `return <body>;` would put a multi-statement Script.Write
-                    // template after the `return`, leaving all but its first statement unreachable.
-                    if (IsVoidLambdaBody(exprBody)) EmitExpressionStatement(exprBody);
-                    else { _w.Write("return "); EmitExpression(exprBody); _w.WriteLine(";"); }
+                    EmitFunctionExpressionBody(exprBody, IsVoidLambdaBody(exprBody));
                 }
             }, asyncVoid: asyncVoid);
         });
